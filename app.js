@@ -62,9 +62,12 @@
       if (s.over) add(s.over > s.n * 0.05 ? 'err' : 'warn', `${s.over}/${s.n} frame vượt trần ${t.max} ms. Chậm nhất là frame ${s.slow + 1} (${f2(sum.frameMs[s.slow])} ms): bấm vào nó trong biểu đồ để xem.`);
       else add('ok', `Không frame nào vượt trần ${t.max} ms (chậm nhất ${f2(s.max)} ms).`);
     }
+    // Whichever of Main and GPU is busier is the one holding the frame back.
     const share = s.mainWork / s.avg;
-    if (share > 0.85) add('info', `RBX Main bận ${Math.round(share * 100)}% thời gian frame: luồng Main đang quyết định FPS, tối ưu nên nhắm vào Main.`);
-    if (s.gpu > s.avg * 0.85) add('warn', `GPU bận ${f2(s.gpu)} ms/frame, gần bằng cả frame: có thể đang nghẽn GPU.`);
+    const gpuBound = s.gpu > s.avg * 0.85 && s.gpu >= s.mainWork;
+    if (gpuBound) add('warn', `GPU bận ${f2(s.gpu)} ms/frame, gần bằng cả frame và nhiều hơn RBX Main (${f2(s.mainWork)} ms): game đang nghẽn GPU. Giảm việc vẽ (bóng đổ, particle, ViewportFrame, vật trong suốt) sẽ có tác dụng hơn tối ưu CPU.`);
+    else if (share > 0.85) add('info', `RBX Main bận ${Math.round(share * 100)}% thời gian frame: luồng Main đang quyết định FPS, tối ưu nên nhắm vào Main.`);
+    else if (s.gpu > s.avg * 0.85) add('warn', `GPU bận ${f2(s.gpu)} ms/frame, gần bằng cả frame: có thể đang nghẽn GPU.`);
     const spot = r('ShadowObjectSpot');
     if (spot && spot.calls > 8) add(spot.calls > 20 ? 'err' : 'warn', `ShadowObjectSpot chạy ${f1(spot.calls)} lần/frame (${f2(spot.incl)} ms): nhiều SpotLight/SurfaceLight có Shadows = true đang được tính bóng. Tắt Shadows cho đèn nhỏ hoặc ở xa, hoặc dùng LOD đèn.`);
     const point = r('ShadowObjectPoint');
@@ -78,10 +81,12 @@
     if (text && text.calls > 80) add('info', `TextRender::render chạy ${Math.round(text.calls)} lần/frame: có nhiều khối chữ đang hiển thị.`);
     const tex = r('TextureManager2::processPendingRequests');
     if (tex && tex.self > 0.5) add('info', `Đang tải texture (${f2(tex.self)} ms/frame). Thường chỉ cao lúc mới vào map.`);
-    const scripts = sum.rows.filter((x) => x.group === 'Script' && x.name.startsWith('Script_'));
     const scriptTotal = sum.rows.filter((x) => x.group === 'Script').reduce((a, x) => a + x.self, 0);
     if (scriptTotal > 1.5) {
-      const top = scripts.sort((a, b) => b.self - a.self).slice(0, 3).map((x) => `${x.name.slice(7)} ${f2(x.self)} ms`).join(', ');
+      // The same script runs on several worker threads: add its time up per script name.
+      const byScript = new Map();
+      for (const x of sum.rows) if (x.group === 'Script' && x.name.startsWith('Script_')) byScript.set(x.name.slice(7), (byScript.get(x.name.slice(7)) || 0) + x.self);
+      const top = [...byScript].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([n, v]) => `${n} ${f2(v)} ms`).join(', ');
       add('warn', `Script Luau tốn ${f2(scriptTotal)} ms/frame trên mọi luồng.${top ? ' Nặng nhất: ' + top + '.' : ''}`);
     }
     const phys = sum.rows.filter((x) => x.group === 'Physics').reduce((a, x) => a + x.self, 0);
@@ -320,7 +325,8 @@
     lines.push(`${st.n} frame | trung bình ${f2(st.avg)} ms | p95 ${f2(st.p95)} | chậm nhất ${f2(st.max)} | ~${Math.round(st.fps)} FPS | mục tiêu < ${t.avg} / ≤ ${t.max} ms`);
     lines.push('RBX Main: ' + st.catAvg.map((v, i) => (v > 0.01 ? `${CAT_LABEL[i]} ${f2(v)}` : '')).filter(Boolean).join(' · ') + ` · Rảnh ${f2(st.idle)} ms`);
     const top = sum.rows.filter((r) => r.tid === sum.mainTid).sort((a, b) => b.self - a.self).slice(0, 8);
-    lines.push('Top self (RBX Main): ' + top.map((r) => `${r.name} ${f2(r.self)}`).join(' · '));
+    const dup = new Set(top.map((r) => r.name).filter((n, i, a) => a.indexOf(n) !== i)); // e.g. Id_Opaque in Render and ShadowMap
+    lines.push('Top self (RBX Main): ' + top.map((r) => `${r.name}${dup.has(r.name) ? ` (${r.group})` : ''} ${f2(r.self)}`).join(' · '));
     const o = otherSlot();
     if (o && S.frame === null) { const os = stats(o.sum); lines.push(`So với ${o.name}: trung bình ${f2(os.avg)} → ${f2(st.avg)} ms, chậm nhất ${f2(os.max)} → ${f2(st.max)} ms`); }
     const lv = { ok: 'Ổn', info: 'Thông tin', warn: 'Lưu ý', err: 'Vượt mục tiêu' };
@@ -340,6 +346,7 @@
   $('kOpenEmpty').addEventListener('click', () => $('fileA').click());
   $('kCompare').addEventListener('click', () => $('fileB').click());
   $('kCopy').addEventListener('click', copySummary);
+  $('kHistory').addEventListener('click', () => $('historyPanel').scrollIntoView({ block: 'start' }));
   $('fileA').addEventListener('change', (e) => { if (e.target.files[0]) loadFile(e.target.files[0], 'A'); e.target.value = ''; });
   $('fileB').addEventListener('change', (e) => { if (e.target.files[0]) loadFile(e.target.files[0], 'B'); e.target.value = ''; });
   ['tAvg', 'tMax'].forEach((id) => $(id).addEventListener('input', () => { store.set('mpr.' + id, $(id).value); renderAll(); renderHistory(); }));

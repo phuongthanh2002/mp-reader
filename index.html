@@ -181,6 +181,7 @@ body { margin: 0; }
       <button class="btn" id="kOpen" type="button">Mở dump<kbd>O</kbd></button>
       <button class="btn ghost" id="kCompare" type="button">Mở dump để so sánh<kbd>B</kbd></button>
       <button class="btn ghost" id="kCopy" type="button">Chép tóm tắt<kbd>C</kbd></button>
+      <button class="btn ghost" id="kHistory" type="button">Dump gần đây</button>
       <input type="file" id="fileA" accept=".html,.htm,.gprx,.txt" hidden>
       <input type="file" id="fileB" accept=".html,.htm,.gprx,.txt" hidden>
     </div>
@@ -262,7 +263,7 @@ body { margin: 0; }
   </div>
   </div>
 
-  <section class="panel">
+  <section class="panel" id="historyPanel">
     <header><h2>Dump đã mở gần đây</h2></header>
     <p class="hint">Lưu bản tóm tắt trong trình duyệt này để so sánh nhanh. Muốn xem cây lời gọi hoặc từng frame thì mở lại file gốc.</p>
     <ul class="hist" id="history"></ul>
