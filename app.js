@@ -21,7 +21,7 @@
   const cur = () => { const v = viewSlot(); return v ? (S.frame !== null && v.fsum ? v.fsum : v.sum) : null; };
 
   const stats = (sum) => R.stats(sum, targets());
-  const findings = (sum, meta) => R.findings(sum, meta, targets());
+  const findings = (sum, meta) => R.findings(sum, meta, targets(), { clickHint: true });
   const meterHtml = (v, max, hot) => `<div class="meter${hot ? ' hot' : ''}"><span style="width:${Math.min(100, (v / (max || 1)) * 100).toFixed(1)}%"></span></div>`;
   function deltaHtml(b, a, unit = '', lowerIsBetter = true) {
     if (a === undefined || a === null) return '<span class="d-zero">—</span>';
@@ -141,9 +141,15 @@
   function threadOptions() {
     const sum = cur();
     const list = sum.threads.filter((x) => sum.rows.some((r) => r.tid === x.id));
-    $('thread').innerHTML = list.map((x) => `<option value="${esc(x.name)}">${esc(x.name)}${x.gpu ? ' (GPU)' : ''}</option>`).join('');
+    const options = list.map((x) => `<option value="${esc(x.name)}">${esc(x.name)}${x.gpu ? ' (GPU)' : ''}</option>`).join('');
     if (!list.some((x) => x.name === S.threadName)) S.threadName = (list.find((x) => x.name === 'RBX Main') || list[0] || {}).name;
-    $('thread').value = S.threadName;
+    // the scope table and the flamegraph each have a picker; both show the same thread
+    for (const id of ['thread', 'flameThread']) { $(id).innerHTML = options; $(id).value = S.threadName; }
+  }
+  function pickThread(name) {
+    S.threadName = name; S.showAll = false; FL.zoom = [];
+    $('thread').value = name; $('flameThread').value = name;
+    renderScopes(); renderTree(); renderFlame();
   }
   const tidOf = (sum, name) => (sum.threads.find((x) => x.name === name) || {}).id;
 
@@ -222,7 +228,7 @@
     canvas.hidden = false;
     $('flameHint').textContent = FL.mode === 'diff'
       ? 'Vẽ cây lời gọi của B. Màu cho biết từng nhánh thay đổi so với A: xanh là nhanh hơn, đỏ là chậm hơn, càng đậm càng chênh nhiều. Nhánh chỉ có trong A không hiện ở đây.'
-      : 'Mỗi thanh là một scope, bề rộng tỉ lệ với thời gian (gồm con), scope con nằm ngay dưới scope cha. Bấm vào thanh để phóng to nhánh đó, rê chuột để xem chi tiết. Luồng theo ô chọn ở bảng "Scope tốn thời gian".';
+      : 'Mỗi thanh là một scope, bề rộng tỉ lệ với thời gian (gồm con), scope con nằm ngay dưới scope cha. Bấm vào thanh để phóng to nhánh đó, rê chuột để xem chi tiết. Đổi luồng ở ô chọn bên phải tiêu đề.';
 
     const W = Math.max(canvas.parentElement.clientWidth, 300);
     const total = chain.length ? chain[chain.length - 1].incl : src.roots.reduce((a, n) => a + n.incl, 0);
@@ -419,7 +425,8 @@
   });
   $('chart').addEventListener('click', (e) => { const r = e.target.closest('[data-i]'); if (r) selectFrame(Number(r.dataset.i)); });
   $('framebar').addEventListener('click', (e) => { const b = e.target.closest('[data-step]'); if (!b) return; const d = Number(b.dataset.step); selectFrame(d === 0 ? null : S.frame + d); });
-  $('thread').addEventListener('change', (e) => { S.threadName = e.target.value; S.showAll = false; FL.zoom = []; renderScopes(); renderTree(); renderFlame(); });
+  $('thread').addEventListener('change', (e) => pickThread(e.target.value));
+  $('flameThread').addEventListener('change', (e) => pickThread(e.target.value));
   $('search').addEventListener('input', renderScopes);
   $('scopes').addEventListener('click', (e) => { const b = e.target.closest('[data-sort]'); if (b) { S.sort = b.dataset.sort; renderScopes(); } });
   $('more').addEventListener('click', (e) => { if (e.target.id === 'toggleAll') { S.showAll = !S.showAll; renderScopes(); } });

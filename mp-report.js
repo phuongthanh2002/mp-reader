@@ -2,7 +2,7 @@
 // Shared by the web app (window.MPReport) and the CLI (require). No DOM access here.
 (function (root) {
   'use strict';
-  const VERSION = '1.2.0';
+  const VERSION = '1.2.1';
   const CAT_LABEL = ['Render', 'Bóng đổ', 'GUI', 'Script', 'Vật lý', 'Present', 'Studio/Profiler', 'Khác'];
   const CAT_HELP = ['vẽ cảnh 3D', 'bóng đổ', 'giao diện 2D', 'Luau', 'physics', 'đưa frame lên màn hình, chờ driver/GPU', 'chỉ có trong Studio hoặc khi mở MicroProfiler', 'còn lại'];
   const LEVEL_LABEL = { ok: 'Ổn', info: 'Thông tin', warn: 'Lưu ý', err: 'Vượt mục tiêu' };
@@ -26,7 +26,8 @@
   const mainRows = (sum) => { const m = new Map(); for (const r of sum.rows) if (r.tid === sum.mainTid) m.set(r.name, r); return m; };
 
   // Returns [[level, text], ...] with level in ok | info | warn | err.
-  function findings(sum, meta, t = DEFAULT_TARGETS) {
+  // clickHint: add "click it in the chart" wording; only the web page has a chart to click.
+  function findings(sum, meta, t = DEFAULT_TARGETS, { clickHint = false } = {}) {
     const out = [], s = stats(sum, t), m = mainRows(sum);
     const add = (lvl, text) => out.push([lvl, text]);
     const r = (n) => m.get(n);
@@ -34,7 +35,7 @@
     if (s.avg < t.avg) add('ok', `${single ? 'Frame này' : 'Frame trung bình'} ${f2(s.avg)} ms, đạt mục tiêu < ${t.avg} ms (~${Math.round(s.fps)} FPS).`);
     else add('err', `${single ? 'Frame này' : 'Frame trung bình'} ${f2(s.avg)} ms, vượt mục tiêu ${t.avg} ms.`);
     if (!single) {
-      if (s.over) add(s.over > s.n * 0.05 ? 'err' : 'warn', `${s.over}/${s.n} frame vượt trần ${t.max} ms. Chậm nhất là frame ${s.slow + 1} (${f2(sum.frameMs[s.slow])} ms): bấm vào nó trong biểu đồ để xem.`);
+      if (s.over) add(s.over > s.n * 0.05 ? 'err' : 'warn', `${s.over}/${s.n} frame vượt trần ${t.max} ms. Chậm nhất là frame ${s.slow + 1} (${f2(sum.frameMs[s.slow])} ms)${clickHint ? ': bấm vào nó trong biểu đồ để xem' : ''}.`);
       else add('ok', `Không frame nào vượt trần ${t.max} ms (chậm nhất ${f2(s.max)} ms).`);
     }
     // Whichever of Main and GPU is busier is the one holding the frame back.
