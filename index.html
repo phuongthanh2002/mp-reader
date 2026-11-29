@@ -175,14 +175,14 @@ body { margin: 0; }
   <section class="top">
     <div>
       <h1>MicroProfiler Reader</h1>
-      <p>Mở file dump <span class="mono">microprofile-*.x.html</span> (nút Dump trong MicroProfiler, Ctrl+F6). File được đọc ngay trên máy bạn, không tải lên đâu.</p>
+      <p>Mở file dump <span class="mono">microprofile-*.x.html</span> hoặc <span class="mono">.gprx</span> (nút Dump trong MicroProfiler, Ctrl+F6). File được đọc ngay trên máy bạn, không tải lên đâu.</p>
     </div>
     <div class="actions">
       <button class="btn" id="kOpen" type="button">Mở dump<kbd>O</kbd></button>
       <button class="btn ghost" id="kCompare" type="button">Mở dump để so sánh<kbd>B</kbd></button>
       <button class="btn ghost" id="kCopy" type="button">Chép tóm tắt<kbd>C</kbd></button>
-      <input type="file" id="fileA" accept=".html,.htm,.txt" hidden>
-      <input type="file" id="fileB" accept=".html,.htm,.txt" hidden>
+      <input type="file" id="fileA" accept=".html,.htm,.gprx,.txt" hidden>
+      <input type="file" id="fileB" accept=".html,.htm,.gprx,.txt" hidden>
     </div>
   </section>
   <div class="status" id="msg" aria-live="polite">Kéo thả file dump vào trang, hoặc bấm "Mở dump".</div>
@@ -194,7 +194,7 @@ body { margin: 0; }
     <ol>
       <li>Trong Roblox (Client hoặc Studio) bấm <b>Ctrl+F6</b> để mở MicroProfiler.</li>
       <li>Đứng ở chỗ muốn đo vài giây, rồi bấm <b>Dump</b> trên thanh menu của MicroProfiler.</li>
-      <li>File được lưu ở <code>%LOCALAPPDATA%\Roblox\logs\microprofile-*.x.html</code>. Kéo nó vào trang này, hoặc bấm nút bên dưới.</li>
+      <li>File được lưu ở <code>%LOCALAPPDATA%\Roblox\logs\microprofile-*.x.html</code> (hoặc <code>.gprx</code> nếu chọn "Dump in binary format"). Kéo nó vào trang này, hoặc bấm nút bên dưới.</li>
     </ol>
     <button class="btn" id="kOpenEmpty" type="button">Mở file dump…</button>
     <p class="hint">Muốn so sánh trước/sau: mở dump thứ nhất, rồi bấm "Mở dump để so sánh" cho dump thứ hai (hoặc kéo cả hai file vào cùng lúc).</p>

@@ -23,7 +23,7 @@ Phím tắt: `O` mở dump · `B` mở dump để so sánh · `C` chép tóm t�
 
 1. Trong Roblox (Client hoặc Studio) bấm **Ctrl+F6** để mở MicroProfiler.
 2. Đứng ở chỗ muốn đo vài giây, bấm **Dump** trên thanh menu của MicroProfiler.
-3. File nằm ở `%LOCALAPPDATA%\Roblox\logs\microprofile-*.x.html`. Kéo nó vào trang.
+3. File nằm ở `%LOCALAPPDATA%\Roblox\logs\microprofile-*.x.html` (hoặc `.gprx` nếu chọn "Dump in binary format"). Kéo nó vào trang.
 
 Nên đo trên **Roblox Client** thay vì Studio: Studio tự cộng thêm khoảng 2 ms mỗi frame (handle chọn đối tượng, giao diện editor), nên số đo trong Studio luôn chậm hơn khi chơi thật.
 
@@ -33,14 +33,15 @@ Nên đo trên **Roblox Client** thay vì Studio: Studio tự cộng thêm kho�
 |---|---|
 | `index.html` | Giao diện |
 | `app.js` | Hiển thị, so sánh, lịch sử, phát hiện tự động |
-| `mp-core.js` | Bộ giải mã dump (định dạng LibMP: header hex, payload LZ4 + Base64, bảng FlatBuffers) và phép tính thời gian |
+| `mp-core.js` | Bộ giải mã dump định dạng LibMP (`.x.html`: header hex, payload LZ4 + Base64; `.gprx`: header và payload nhị phân; bảng FlatBuffers) và phép tính thời gian |
 | `glossary.js` | Giải thích tiếng Việt cho các scope |
 
 Không dùng thư viện ngoài hay bước build nào. Mở `index.html` qua một web server bất kỳ là chạy (ví dụ `python -m http.server`).
 
 ## Giới hạn
 
-- Chỉ đọc file `.x.html` (nút Dump thông thường). Chưa đọc file `.gprx` (dump dạng binary).
+- Đọc được `.x.html` (Dump thông thường) và `.gprx` (Dump in binary format). Chưa đọc được dump kiểu cũ trước LibMP (file `.html` không có `.x`) và file `.raw`.
+- File `.gprx` không kèm thông tin máy (bản Roblox, CPU, GPU, màn hình), nên phần đó sẽ trống.
 - Thời gian GPU chỉ để tham khảo: timestamp GPU trong dump không ổn định giữa các lần đo.
 - Scope kéo dài qua ranh giới hai frame chỉ được tính ở frame nó kết thúc.
 - Một số giải thích được ghi "Phỏng đoán": đó là rút ra khi đo thực tế, tài liệu Roblox chưa mô tả.

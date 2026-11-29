@@ -121,26 +121,67 @@
   function str(r, p) { const q = p + r.u32(p); const n = r.u32(q); return utf8(r.bytes.subarray(q + 4, q + 4 + n)); }
   function vec(r, p) { const q = p + r.u32(p); return [q + 4, r.u32(q)]; }
 
-  // ---------- container ----------
-  function decodeBlocks(text) {
-    const re = /BCJNG[A-Za-z0-9+/=]*/g;
+  // ---------- container (LibMP blocks) ----------
+  // Each block starts with a 32-byte header: u64 meta0, u64 meta1, u16 type, u8 typeMeta, u8 encoding,
+  // u32 id, u32 size, u32 payloadSize. .x.html writes the header as hex text and the payload as base64 LZ4;
+  // .gprx writes both in binary, back to back, each payload padded to 8 bytes.
+  const BLOCK_DATA = 1050, BLOCK_TERMINATOR = 1031;
+  const ENC_RAW = 0, ENC_LZ4 = 2;
+  const hexLE16 = (h) => parseInt(h.slice(2, 4) + h.slice(0, 2), 16);
+
+  function blocksFromText(text) {
+    const re = /BCJNG[A-Za-z0-9+/=]*/g; // base64 of the LZ4 frame magic 04 22 4D 18
     const blocks = [];
     let m;
     while ((m = re.exec(text))) {
-      const hdr = text.slice(m.index - 64, m.index); // 32-byte block header, hex
-      const id = hexLE32(hdr.slice(40, 48));
-      const size = hexLE32(hdr.slice(48, 56));
-      blocks.push({ id, data: lz4Frame(base64ToBytes(m[0]), size) });
+      const hdr = text.slice(m.index - 64, m.index);
+      blocks.push({
+        type: hexLE16(hdr.slice(32, 36)), typeMeta: parseInt(hdr.slice(36, 38), 16), id: hexLE32(hdr.slice(40, 48)),
+        data: lz4Frame(base64ToBytes(m[0]), hexLE32(hdr.slice(48, 56))),
+      });
     }
-    if (blocks.length < 4) throw new Error('Không tìm thấy dữ liệu MicroProfiler trong file này. Hãy dùng file microprofile-*.x.html được tạo bằng nút Dump.');
     return blocks;
   }
 
-  function parseDump(text) {
-    const blocks = decodeBlocks(text);
+  function blocksFromBinary(bytes) {
+    const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    const blocks = [];
+    let pos = 0;
+    while (pos + 32 <= bytes.length) {
+      const type = dv.getUint16(pos + 16, true), typeMeta = bytes[pos + 18], enc = bytes[pos + 19];
+      const id = dv.getUint32(pos + 20, true), size = dv.getUint32(pos + 24, true), psize = dv.getUint32(pos + 28, true);
+      const start = pos + 32, end = start + psize;
+      if (end > bytes.length) throw new Error('File .gprx bị cắt cụt hoặc hỏng: một khối dữ liệu vượt quá cuối file.');
+      if (enc !== ENC_RAW && enc !== ENC_LZ4) throw new Error(`File .gprx dùng kiểu mã hóa ${enc}, bản này chưa đọc được.`);
+      const payload = bytes.subarray(start, end);
+      blocks.push({ type, typeMeta, id, data: enc === ENC_LZ4 && psize ? lz4Frame(payload, size) : payload });
+      if (type === BLOCK_TERMINATOR) break;
+      pos = end + ((8 - (end % 8)) % 8);
+    }
+    return blocks;
+  }
+
+  const isGprx = (b) => b.length >= 8 && b[0] === 0 && b[1] === 0 && b[2] === 0 && b[3] === 0 && b[4] === 0x41 && b[5] === 0x30 && b[6] === 0x42 && b[7] === 0x46; // "....A0BF"
+  const latin1 = (b) => (typeof TextDecoder !== 'undefined' ? new TextDecoder('latin1').decode(b) : Buffer.from(b).toString('latin1'));
+
+  // input: file text (string) or file bytes (Uint8Array/ArrayBuffer). Returns { format, blocks }.
+  function readContainer(input) {
+    const bytes = typeof input === 'string' ? null : input instanceof Uint8Array ? input : new Uint8Array(input);
+    if (bytes && isGprx(bytes)) return { format: 'gprx', blocks: blocksFromBinary(bytes) };
+    const text = bytes ? latin1(bytes) : input;
+    const blocks = blocksFromText(text);
+    if (blocks.length) return { format: 'x.html', blocks };
+    if (text.startsWith('<!--') && !text.startsWith('<!--A0BF')) throw new Error('Đây là dump MicroProfiler kiểu cũ (trước LibMP). Bản này chưa đọc được loại file này.');
+    throw new Error('Không tìm thấy dữ liệu MicroProfiler trong file này. Hãy dùng file microprofile-*.x.html hoặc .gprx được tạo bằng nút Dump.');
+  }
+
+  function parseDump(input) {
+    const { format, blocks } = readContainer(input);
     const byId = new Map(blocks.map((b) => [b.id, b.data]));
-    // Blocks 0..3 in order: general info, descriptors, thread logs, frames.
-    const metaBytes = blocks[0].data;
+    // Non-empty data blocks, in file order: general info, descriptors, thread logs, frames.
+    const data = blocks.filter((b) => b.type === BLOCK_DATA && b.typeMeta === 0 && b.data.length > 0);
+    if (data.length < 4) throw new Error('File thiếu dữ liệu MicroProfiler (cần đủ thông tin chung, bảng mô tả, log và frame).');
+    const metaBytes = data[0].data;
     const metaR = reader(metaBytes);
     const tickCpu = metaR.f32(0x18), tickGpu = metaR.f32(0x1c);
     let meta = {};
@@ -149,7 +190,7 @@
     if (a >= 0 && b > a) { try { meta = JSON.parse(s.slice(a, b + 1)); } catch (e) { /* keep empty */ } }
 
     // Descriptor block: groups, timers, counters, threads; each table starts where the id drops.
-    const d = reader(blocks[1].data);
+    const d = reader(data[1].data);
     const sections = [[]];
     let prev = 0;
     for (const base of records(d)) {
@@ -165,7 +206,7 @@
     for (const f of sections[1]) timers.set(d.u32(f[0]), { name: str(d, f[1]), group: groups.get(f[2] ? d.u32(f[2]) : 0) || '' });
     for (const f of sections[3]) threads.set(d.u32(f[0]), { name: str(d, f[1]).trim(), gpu: f[3] ? d.u8(f[3]) !== 0 : false });
 
-    const fr = reader(blocks[3].data);
+    const fr = reader(data[3].data);
     const frames = records(fr).map((base) => {
       const f = table(fr, base);
       const [q, n] = vec(fr, f[10]);
@@ -177,7 +218,7 @@
       }
       return { start: fr.u48(f[2]), end: fr.u48(f[3]), logs };
     });
-    return { meta, tickCpu, tickGpu, timers, threads, frames, byId };
+    return { format, meta, tickCpu, tickGpu, timers, threads, frames, byId };
   }
 
   // ---------- analysis ----------
@@ -310,7 +351,7 @@
       if (kids.length) trees[t.id] = kids;
     }
     return {
-      meta: dump.meta, from, to, frames: frames.length, mainTid,
+      format: dump.format, meta: dump.meta, from, to, frames: frames.length, mainTid,
       frameMs: frameMs.map((v) => Math.round(v * 1000) / 1000), cats, catNames: CATS,
       threads: threadList, rows, trees, unmatched,
     };

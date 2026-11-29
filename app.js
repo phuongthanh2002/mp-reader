@@ -102,9 +102,11 @@
       chips.push(`<span class="chip slot${k}${sl.sample ? ' sample' : ''}"><b>${k}${S.A && S.B ? (k === 'A' ? ' · trước' : ' · sau') : ''}</b> ${esc(sl.name)} · ${f2(st.avg)} ms${sl.dump ? '' : ' · từ lịch sử'}</span>`);
     }
     if (S.A && S.B) chips.push(`<span class="seg" role="group" aria-label="Đang xem"><button type="button" data-view="A" aria-pressed="${S.view === 'A'}">Xem A</button><button type="button" data-view="B" aria-pressed="${S.view === 'B'}">Xem B</button></span>`);
-    const m = viewSlot().sum.meta || {};
+    const vs = viewSlot().sum, m = vs.meta || {};
+    if (vs.format) chips.push(`<span class="chip"><b>Định dạng</b> .${esc(vs.format)}</span>`);
     const add = (k, label) => m[k] && chips.push(`<span class="chip"><b>${label}</b> ${esc(m[k])}</span>`);
     add('Build', 'Bản'); add('Version', 'Phiên bản'); add('CpuMake', 'CPU'); add('GpuName', 'GPU'); add('DisplaySize', 'Màn hình'); add('QualityLevel', 'Đồ họa');
+    if (vs.format === 'gprx' && !m.Build) chips.push('<span class="chip">File .gprx không kèm thông tin máy (bản, CPU, GPU, màn hình)</span>');
     $('status').innerHTML = chips.join('');
   }
 
@@ -247,7 +249,7 @@
     const rows = [];
     for (const tid of keepTids) rows.push(...s.rows.filter((r) => r.tid === tid).sort((a, b) => b.self - a.self).slice(0, tid === s.mainTid ? 150 : 25));
     const item = { id: Date.now(), name: slot.name, savedAt: new Date().toISOString(),
-      sum: { meta: s.meta, frames: s.frames, mainTid: s.mainTid, frameMs: s.frameMs, cats: s.cats, catNames: s.catNames, threads: s.threads.slice(0, 12), rows, trees: null } };
+      sum: { format: s.format, meta: s.meta, frames: s.frames, mainTid: s.mainTid, frameMs: s.frameMs, cats: s.cats, catNames: s.catNames, threads: s.threads.slice(0, 12), rows, trees: null } };
     let list = readHist().filter((h) => h.name !== slot.name);
     list.unshift(item);
     list = list.slice(0, 8);
@@ -258,7 +260,7 @@
     const list = readHist();
     $('history').innerHTML = list.length ? list.map((h) => {
       const st = stats(h.sum), d = new Date(h.savedAt);
-      return `<li><span class="muted num">${d.toLocaleDateString('vi-VN')} ${d.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}</span><span class="name">${esc(h.name)}</span><span class="muted">${esc((h.sum.meta || {}).Build || '?')} · trung bình ${f2(st.avg)} ms · chậm nhất ${f2(st.max)} ms</span><span><button type="button" data-hist="${h.id}" data-to="A">Nạp vào A</button> <button type="button" data-hist="${h.id}" data-to="B">Nạp vào B</button> <button type="button" data-hist="${h.id}" data-to="del">Xóa</button></span></li>`;
+      return `<li><span class="muted num">${d.toLocaleDateString('vi-VN')} ${d.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}</span><span class="name">${esc(h.name)}</span><span class="muted">${esc((h.sum.meta || {}).Build || ('.' + (h.sum.format || '?')))} · trung bình ${f2(st.avg)} ms · chậm nhất ${f2(st.max)} ms</span><span><button type="button" data-hist="${h.id}" data-to="A">Nạp vào A</button> <button type="button" data-hist="${h.id}" data-to="B">Nạp vào B</button> <button type="button" data-hist="${h.id}" data-to="del">Xóa</button></span></li>`;
     }).join('') : '<li class="muted">Chưa có. Mỗi file bạn mở sẽ được ghi lại ở đây, chỉ trong trình duyệt này.</li>';
   }
 
@@ -290,7 +292,7 @@
     reader.onload = () => setTimeout(() => {
       try {
         const t0 = performance.now();
-        const dump = MPCore.parseDump(reader.result);
+        const dump = MPCore.parseDump(new Uint8Array(reader.result)); // bytes: .gprx is binary, .x.html is text
         const slot = { name: file.name, sample: false, dump, sum: MPCore.summarize(dump), fsum: null };
         if (k === 'B' && !S.A) k = 'A';
         setSlot(k, slot);
@@ -298,7 +300,7 @@
         say(`Đã mở ${file.name} vào ${k} (${((performance.now() - t0) / 1000).toFixed(1)} giây).`);
       } catch (e) { say(e && e.message ? e.message : 'File này không phải dump MicroProfiler hợp lệ.', true); }
     }, 20);
-    reader.readAsText(file);
+    reader.readAsArrayBuffer(file);
   }
   function selectFrame(i) {
     const sl = viewSlot();
@@ -313,7 +315,8 @@
   }
   function summaryText() {
     const sl = viewSlot(), sum = cur(), st = stats(sum), m = sum.meta || {}, t = targets();
-    const lines = [`MicroProfiler Reader · ${sl.name} (${m.Build || '?'} ${m.Version || ''}, ${m.GpuName || ''}, ${m.DisplaySize || ''})${S.frame !== null ? ` · frame ${S.frame + 1}` : ''}`];
+    const machine = m.Build ? `${m.Build} ${m.Version || ''}, ${m.GpuName || ''}, ${m.DisplaySize || ''}` : `.${sum.format || '?'}, không có thông tin máy`;
+    const lines = [`MicroProfiler Reader · ${sl.name} (${machine})${S.frame !== null ? ` · frame ${S.frame + 1}` : ''}`];
     lines.push(`${st.n} frame | trung bình ${f2(st.avg)} ms | p95 ${f2(st.p95)} | chậm nhất ${f2(st.max)} | ~${Math.round(st.fps)} FPS | mục tiêu < ${t.avg} / ≤ ${t.max} ms`);
     lines.push('RBX Main: ' + st.catAvg.map((v, i) => (v > 0.01 ? `${CAT_LABEL[i]} ${f2(v)}` : '')).filter(Boolean).join(' · ') + ` · Rảnh ${f2(st.idle)} ms`);
     const top = sum.rows.filter((r) => r.tid === sum.mainTid).sort((a, b) => b.self - a.self).slice(0, 8);
