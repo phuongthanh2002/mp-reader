@@ -1,12 +1,10 @@
-// app.js — UI for MicroProfiler Reader. Needs MPCore (mp-core.js) and MPGlossary (glossary.js).
+// app.js — UI for MicroProfiler Reader. Needs MPCore (mp-core.js), MPReport (mp-report.js) and MPGlossary (glossary.js).
 (() => {
   'use strict';
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-  const f2 = (v) => (Math.abs(v) >= 100 ? v.toFixed(0) : v.toFixed(2));
-  const f1 = (v) => v.toFixed(1);
-  const CAT_LABEL = ['Render', 'Bóng đổ', 'GUI', 'Script', 'Vật lý', 'Present', 'Studio/Profiler', 'Khác'];
-  const CAT_HELP = ['vẽ cảnh 3D', 'bóng đổ', 'giao diện 2D', 'Luau', 'physics', 'đưa frame lên màn hình, chờ driver/GPU', 'chỉ có trong Studio hoặc khi mở MicroProfiler', 'còn lại'];
+  const R = MPReport;
+  const { f1, f2, CAT_LABEL, CAT_HELP } = R;
   const store = {
     get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : v; } catch (e) { return d; } },
     set(k, v) { try { localStorage.setItem(k, v); return true; } catch (e) { return false; } },
@@ -22,20 +20,8 @@
   const otherSlot = () => { const v = viewSlot(); const o = v === S.A ? S.B : S.A; return o && v ? o : null; };
   const cur = () => { const v = viewSlot(); return v ? (S.frame !== null && v.fsum ? v.fsum : v.sum) : null; };
 
-  function stats(sum) {
-    const ms = sum.frameMs.slice().sort((a, b) => a - b), n = ms.length;
-    const avg = ms.reduce((a, b) => a + b, 0) / n;
-    const q = (p) => ms[Math.min(n - 1, Math.floor(n * p))];
-    const t = targets();
-    let slow = 0;
-    sum.frameMs.forEach((v, i) => { if (v > sum.frameMs[slow]) slow = i; });
-    const catAvg = sum.catNames.map((_, i) => sum.cats.reduce((a, r) => a + r[i], 0) / n);
-    const mainWork = catAvg.reduce((a, b) => a + b, 0);
-    const gpu = sum.threads.find((x) => x.gpu);
-    return { n, avg, p50: q(0.5), p95: q(0.95), max: ms[n - 1], fps: 1000 / avg, over: sum.frameMs.filter((v) => v > t.max).length,
-      slow, catAvg, mainWork, idle: Math.max(0, avg - mainWork), gpu: gpu ? gpu.busy - gpu.sleep : 0 };
-  }
-  const mainRows = (sum) => { const m = new Map(); for (const r of sum.rows) if (r.tid === sum.mainTid) m.set(r.name, r); return m; };
+  const stats = (sum) => R.stats(sum, targets());
+  const findings = (sum, meta) => R.findings(sum, meta, targets());
   const meterHtml = (v, max, hot) => `<div class="meter${hot ? ' hot' : ''}"><span style="width:${Math.min(100, (v / (max || 1)) * 100).toFixed(1)}%"></span></div>`;
   function deltaHtml(b, a, unit = '', lowerIsBetter = true) {
     if (a === undefined || a === null) return '<span class="d-zero">—</span>';
@@ -48,53 +34,6 @@
   function whyHtml(name, group) {
     const g = MPGlossary.explain(name, group);
     return g ? `<div class="why${g.certain ? '' : ' guess'}">${esc(g.text)}</div>` : '';
-  }
-
-  // ---------- findings ----------
-  function findings(sum, meta) {
-    const out = [], t = targets(), s = stats(sum), m = mainRows(sum);
-    const add = (lvl, text) => out.push([lvl, text]);
-    const r = (n) => m.get(n);
-    const single = sum.frames === 1;
-    if (s.avg < t.avg) add('ok', `${single ? 'Frame này' : 'Frame trung bình'} ${f2(s.avg)} ms, đạt mục tiêu < ${t.avg} ms (~${Math.round(s.fps)} FPS).`);
-    else add('err', `${single ? 'Frame này' : 'Frame trung bình'} ${f2(s.avg)} ms, vượt mục tiêu ${t.avg} ms.`);
-    if (!single) {
-      if (s.over) add(s.over > s.n * 0.05 ? 'err' : 'warn', `${s.over}/${s.n} frame vượt trần ${t.max} ms. Chậm nhất là frame ${s.slow + 1} (${f2(sum.frameMs[s.slow])} ms): bấm vào nó trong biểu đồ để xem.`);
-      else add('ok', `Không frame nào vượt trần ${t.max} ms (chậm nhất ${f2(s.max)} ms).`);
-    }
-    // Whichever of Main and GPU is busier is the one holding the frame back.
-    const share = s.mainWork / s.avg;
-    const gpuBound = s.gpu > s.avg * 0.85 && s.gpu >= s.mainWork;
-    if (gpuBound) add('warn', `GPU bận ${f2(s.gpu)} ms/frame, gần bằng cả frame và nhiều hơn RBX Main (${f2(s.mainWork)} ms): game đang nghẽn GPU. Giảm việc vẽ (bóng đổ, particle, ViewportFrame, vật trong suốt) sẽ có tác dụng hơn tối ưu CPU.`);
-    else if (share > 0.85) add('info', `RBX Main bận ${Math.round(share * 100)}% thời gian frame: luồng Main đang quyết định FPS, tối ưu nên nhắm vào Main.`);
-    else if (s.gpu > s.avg * 0.85) add('warn', `GPU bận ${f2(s.gpu)} ms/frame, gần bằng cả frame: có thể đang nghẽn GPU.`);
-    const spot = r('ShadowObjectSpot');
-    if (spot && spot.calls > 8) add(spot.calls > 20 ? 'err' : 'warn', `ShadowObjectSpot chạy ${f1(spot.calls)} lần/frame (${f2(spot.incl)} ms): nhiều SpotLight/SurfaceLight có Shadows = true đang được tính bóng. Tắt Shadows cho đèn nhỏ hoặc ở xa, hoặc dùng LOD đèn.`);
-    const point = r('ShadowObjectPoint');
-    if (point && point.calls > 4) add('warn', `ShadowObjectPoint chạy ${f1(point.calls)} lần/frame (${f2(point.incl)} ms): nhiều PointLight có bóng. Bóng PointLight đắt hơn SpotLight.`);
-    const draw = r('drawFrustums');
-    if (draw && draw.incl > 1) add('warn', `drawFrustums ${f2(draw.incl)} ms: shadow map bị vẽ lại mỗi frame vì có vật đang chuyển động (nhân vật, NPC animate). Bớt đèn có bóng ở gần, hoặc dừng animation NPC ở xa.`);
-    const rq = r('updateRenderQueue');
-    if (rq && rq.self > 1.5) add('warn', `updateRenderQueue ${f2(rq.self)} ms: nhiều vật trong tầm nhìn. Gộp part thành mesh, giảm StreamingTargetRadius hoặc bớt chi tiết nhỏ.`);
-    if (s.catAvg[2] > 0.8) add('warn', `GUI tốn ${f2(s.catAvg[2])} ms/frame trên Main. Kiểm tra ScreenGui đang bật, SurfaceGui (MaxDistance) và chữ cập nhật liên tục.`);
-    const text = r('TextRender::render');
-    if (text && text.calls > 80) add('info', `TextRender::render chạy ${Math.round(text.calls)} lần/frame: có nhiều khối chữ đang hiển thị.`);
-    const tex = r('TextureManager2::processPendingRequests');
-    if (tex && tex.self > 0.5) add('info', `Đang tải texture (${f2(tex.self)} ms/frame). Thường chỉ cao lúc mới vào map.`);
-    const scriptTotal = sum.rows.filter((x) => x.group === 'Script').reduce((a, x) => a + x.self, 0);
-    if (scriptTotal > 1.5) {
-      // The same script runs on several worker threads: add its time up per script name.
-      const byScript = new Map();
-      for (const x of sum.rows) if (x.group === 'Script' && x.name.startsWith('Script_')) byScript.set(x.name.slice(7), (byScript.get(x.name.slice(7)) || 0) + x.self);
-      const top = [...byScript].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([n, v]) => `${n} ${f2(v)} ms`).join(', ');
-      add('warn', `Script Luau tốn ${f2(scriptTotal)} ms/frame trên mọi luồng.${top ? ' Nặng nhất: ' + top + '.' : ''}`);
-    }
-    const phys = sum.rows.filter((x) => x.group === 'Physics').reduce((a, x) => a + x.self, 0);
-    if (phys > 2) add('warn', `Vật lý tốn ${f2(phys)} ms/frame. Anchor các part không cần physics.`);
-    const mp = ['FrameCheck', 'ProfilerAdorn', 'Detailed View', 'Draw', 'Profiler'].reduce((a, n) => a + (r(n) ? r(n).self : 0), 0);
-    if (mp > 0.15) add('info', `MicroProfiler đang mở tự tốn khoảng ${f2(mp)} ms/frame. Khi đóng profiler, game nhanh hơn số đo một chút.`);
-    if (meta && meta.Build === 'Studio') add('info', `Dump từ Studio: khoảng ${f2(s.catAvg[6])} ms là của Studio/profiler, Present và khoảng trống cuối frame cũng cao hơn client thật. Đo trên Roblox Client để có số chính xác.`);
-    return out;
   }
 
   // ---------- render ----------
@@ -245,6 +184,135 @@
     $('tree').innerHTML = roots.map((r) => node(r, 0)).join('');
   }
 
+  // ---------- flamegraph ----------
+  // Bars are drawn on a canvas: width ∝ inclusive time, children under their parent. Click zooms, hover explains.
+  const FL = { mode: 'normal', zoom: [], hits: [], ctx: null };
+  const ROW_H = 20;
+  const GROUP_CAT = { Render: 0, GPU: 0, FroxelGrid: 0, Shadows: 1, ShadowMap: 1, UI: 2, Script: 3, LuaBridge: 3, Physics: 4, MicroProfiler: 6, Qt: 6, QtUIThread: 6 };
+  const catOfNode = (n) => (n.name === 'Present' ? 5 : GROUP_CAT[n.group] ?? 7);
+  const cssVar = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+
+  // What to draw: the viewed dump's tree, or in diff mode B's tree compared against A's.
+  function flameSource() {
+    const canDiff = S.A && S.B && S.frame === null && S.A.sum.trees && S.B.sum.trees;
+    if (!canDiff) FL.mode = 'normal';
+    $('flameMode').hidden = !canDiff;
+    $('flameMode').querySelectorAll('[data-mode]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.mode === FL.mode)));
+    if (FL.mode === 'diff') {
+      const sum = S.B.sum, tid = tidOf(sum, S.threadName);
+      return { roots: (sum.trees[tid] || []), other: R.pathLookup(S.A.sum, S.threadName), label: `B so với A · ${S.threadName}` };
+    }
+    const sum = cur(), tid = tidOf(sum, S.threadName);
+    return { roots: (sum.trees && sum.trees[tid]) || [], other: null, label: `${S.threadName}${S.frame !== null ? ` · frame ${S.frame + 1}` : ''}` };
+  }
+
+  function renderFlame() {
+    const src = flameSource(), canvas = $('flame');
+    $('flameTitle').textContent = `Flamegraph · ${src.label}`;
+    // follow the zoom path down; drop it if the node no longer exists (other thread, frame or dump)
+    const chain = [];
+    let level = src.roots;
+    for (const name of FL.zoom) { const n = level.find((x) => x.name === name); if (!n) { chain.length = 0; FL.zoom = []; break; } chain.push(n); level = n.kids; }
+    $('flameReset').hidden = !chain.length;
+    if (!src.roots.length) {
+      canvas.hidden = true; $('flameLegend').innerHTML = '';
+      $('flameHint').textContent = viewSlot().dump ? 'Luồng này không có scope nào đủ lớn để vẽ.' : 'Dump lấy từ lịch sử không lưu cây lời gọi. Mở lại file gốc để xem flamegraph.';
+      return;
+    }
+    canvas.hidden = false;
+    $('flameHint').textContent = FL.mode === 'diff'
+      ? 'Vẽ cây lời gọi của B. Màu cho biết từng nhánh thay đổi so với A: xanh là nhanh hơn, đỏ là chậm hơn, càng đậm càng chênh nhiều. Nhánh chỉ có trong A không hiện ở đây.'
+      : 'Mỗi thanh là một scope, bề rộng tỉ lệ với thời gian (gồm con), scope con nằm ngay dưới scope cha. Bấm vào thanh để phóng to nhánh đó, rê chuột để xem chi tiết. Luồng theo ô chọn ở bảng "Scope tốn thời gian".';
+
+    const W = Math.max(canvas.parentElement.clientWidth, 300);
+    const total = chain.length ? chain[chain.length - 1].incl : src.roots.reduce((a, n) => a + n.incl, 0);
+    const bars = [];
+    chain.forEach((n, d) => bars.push({ n, x: 0, w: W, depth: d, path: FL.zoom.slice(0, d + 1).join('/'), ancestor: d < chain.length - 1 }));
+    const lay = (nodes, x0, width, parentIncl, depth, prefix) => {
+      let x = x0;
+      for (const n of nodes) {
+        const w = width * (n.incl / (parentIncl || 1));
+        const path = prefix ? `${prefix}/${n.name}` : n.name;
+        if (w >= 1) { bars.push({ n, x, w, depth, path }); if (n.kids.length) lay(n.kids, x, w, n.incl, depth + 1, path); }
+        x += w;
+      }
+    };
+    if (chain.length) { const f = chain[chain.length - 1]; lay(f.kids, 0, W, f.incl, chain.length, FL.zoom.join('/')); }
+    else lay(src.roots, 0, W, total, 0, '');
+
+    const depth = bars.reduce((a, b) => Math.max(a, b.depth), 0) + 1;
+    const H = depth * ROW_H, dpr = window.devicePixelRatio || 1;
+    canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr);
+    canvas.style.height = `${H}px`;
+    const ctx = canvas.getContext('2d');
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, W, H);
+    ctx.font = `12px ${cssVar('--f-mono') || 'monospace'}`;
+    ctx.textBaseline = 'middle';
+    const cat = [0, 1, 2, 3, 4, 5, 6, 7].map((i) => cssVar(`--c${i}`));
+    const neutral = cssVar('--idle'), good = cssVar('--good'), bad = cssVar('--bad'), text = cssVar('--fg'), panel = cssVar('--panel');
+    for (const b of bars) {
+      const y = b.depth * ROW_H;
+      if (FL.mode === 'diff') {
+        const before = src.other(b.path);
+        const delta = b.n.incl - (before || 0);
+        const ratio = before === undefined ? 1 : Math.min(1, Math.abs(delta) / Math.max(b.n.incl, before, 0.01));
+        ctx.globalAlpha = 1; ctx.fillStyle = neutral; ctx.fillRect(b.x, y, b.w - 1, ROW_H - 1);
+        if (Math.abs(delta) >= 0.01) { ctx.globalAlpha = 0.25 + 0.75 * ratio; ctx.fillStyle = delta < 0 ? good : bad; ctx.fillRect(b.x, y, b.w - 1, ROW_H - 1); }
+        b.delta = delta; b.before = before;
+      } else {
+        ctx.globalAlpha = b.ancestor ? 0.45 : 0.85; ctx.fillStyle = cat[catOfNode(b.n)]; ctx.fillRect(b.x, y, b.w - 1, ROW_H - 1);
+      }
+      ctx.globalAlpha = 1;
+      if (b.w > 36) {
+        const label = `${b.n.name} ${f2(b.n.incl)}`;
+        let s = label;
+        while (s.length > 1 && ctx.measureText(s).width > b.w - 8) s = s.slice(0, -2);
+        if (s !== label) s = s.slice(0, -1) + '…';
+        ctx.fillStyle = FL.mode === 'diff' ? text : panel;
+        ctx.fillText(s, b.x + 4, y + ROW_H / 2);
+      }
+    }
+    FL.hits = bars; FL.total = total;
+    $('flameLegend').innerHTML = FL.mode === 'diff'
+      ? '<span><i class="sw d-good"></i>Nhanh hơn A</span><span><i class="sw d-bad"></i>Chậm hơn A (đậm nhất: chỉ có trong B)</span><span><i class="sw bidle"></i>Gần như không đổi</span>'
+      : CAT_LABEL.map((l, i) => `<span><i class="sw b${i}"></i>${l}</span>`).join('');
+  }
+
+  function flameHit(e) {
+    const r = $('flame').getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
+    const depth = Math.floor(y / ROW_H);
+    return FL.hits.find((b) => b.depth === depth && x >= b.x && x < b.x + b.w);
+  }
+  function flameTip(e) {
+    const b = flameHit(e), tip = $('flameTip');
+    if (!b) { tip.hidden = true; return; }
+    const pct = FL.total ? Math.round((b.n.incl / FL.total) * 100) : 0;
+    let diff = '';
+    if (FL.mode === 'diff') diff = b.before === undefined ? '<div class="d-bad">Chỉ có trong B</div>' : `<div>A: ${f2(b.before)} ms → B: ${f2(b.n.incl)} ms · ${deltaHtml(b.n.incl, b.before, ' ms')}</div>`;
+    tip.innerHTML = `<span class="name">${esc(b.n.name)}${b.n.group ? ` <span class="tag">${esc(b.n.group)}</span>` : ''}</span>` +
+      `<div class="num">${f2(b.n.incl)} ms gồm con · self ${f2(b.n.self)} · ×${f1(b.n.calls)} · ${pct}% của phần đang xem</div>${diff}${whyHtml(b.n.name, b.n.group)}`;
+    tip.hidden = false;
+    const wrap = $('flameWrap').getBoundingClientRect();
+    const left = Math.min(e.clientX - wrap.left + 12, wrap.width - tip.offsetWidth - 4);
+    tip.style.left = `${Math.max(0, left)}px`;
+    tip.style.top = `${e.clientY - wrap.top + 14}px`;
+  }
+
+  // ---------- JSON export ----------
+  function exportJson() {
+    const sl = viewSlot();
+    if (!sl) return;
+    const data = R.report({ name: sl.name, sum: cur(), targets: targets(), withFrames: $('jsonFrames').checked });
+    const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${sl.name.replace(/(\.x)?\.(html?|gprx|txt)$/i, '')}${S.frame !== null ? `-frame${S.frame + 1}` : ''}.mp-reader.json`;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    say(`Đã tạo file ${a.download}.`);
+  }
+
   // ---------- history ----------
   const HKEY = 'mpr.history.v1';
   const readHist = () => { try { return JSON.parse(store.get(HKEY, '[]')) || []; } catch (e) { return []; } };
@@ -277,7 +345,7 @@
 
   function renderAll() {
     if (!viewSlot()) return;
-    renderStatus(); renderFindings(); renderStats(); renderBudget(); renderChart(); renderThreads(); threadOptions(); renderScopes(); renderTree();
+    renderStatus(); renderFindings(); renderStats(); renderBudget(); renderChart(); renderThreads(); threadOptions(); renderScopes(); renderTree(); renderFlame();
   }
 
   // ---------- actions ----------
@@ -316,22 +384,11 @@
       sl.fsum = MPCore.summarize(sl.dump, { from: S.frame, to: S.frame });
     }
     S.showAll = false;
-    renderFindings(); renderBudget(); renderChart(); renderThreads(); threadOptions(); renderScopes(); renderTree();
+    renderFindings(); renderBudget(); renderChart(); renderThreads(); threadOptions(); renderScopes(); renderTree(); renderFlame();
   }
   function summaryText() {
-    const sl = viewSlot(), sum = cur(), st = stats(sum), m = sum.meta || {}, t = targets();
-    const machine = m.Build ? `${m.Build} ${m.Version || ''}, ${m.GpuName || ''}, ${m.DisplaySize || ''}` : `.${sum.format || '?'}, không có thông tin máy`;
-    const lines = [`MicroProfiler Reader · ${sl.name} (${machine})${S.frame !== null ? ` · frame ${S.frame + 1}` : ''}`];
-    lines.push(`${st.n} frame | trung bình ${f2(st.avg)} ms | p95 ${f2(st.p95)} | chậm nhất ${f2(st.max)} | ~${Math.round(st.fps)} FPS | mục tiêu < ${t.avg} / ≤ ${t.max} ms`);
-    lines.push('RBX Main: ' + st.catAvg.map((v, i) => (v > 0.01 ? `${CAT_LABEL[i]} ${f2(v)}` : '')).filter(Boolean).join(' · ') + ` · Rảnh ${f2(st.idle)} ms`);
-    const top = sum.rows.filter((r) => r.tid === sum.mainTid).sort((a, b) => b.self - a.self).slice(0, 8);
-    const dup = new Set(top.map((r) => r.name).filter((n, i, a) => a.indexOf(n) !== i)); // e.g. Id_Opaque in Render and ShadowMap
-    lines.push('Top self (RBX Main): ' + top.map((r) => `${r.name}${dup.has(r.name) ? ` (${r.group})` : ''} ${f2(r.self)}`).join(' · '));
-    const o = otherSlot();
-    if (o && S.frame === null) { const os = stats(o.sum); lines.push(`So với ${o.name}: trung bình ${f2(os.avg)} → ${f2(st.avg)} ms, chậm nhất ${f2(os.max)} → ${f2(st.max)} ms`); }
-    const lv = { ok: 'Ổn', info: 'Thông tin', warn: 'Lưu ý', err: 'Vượt mục tiêu' };
-    for (const [lvl, txt] of findings(sum, sl.sum.meta)) lines.push(`[${lv[lvl]}] ${txt}`);
-    return lines.join('\n');
+    const sl = viewSlot(), o = otherSlot();
+    return R.summaryText({ name: sl.name, sum: cur(), targets: targets(), frame: S.frame, meta: sl.sum.meta, other: o ? { name: o.name, sum: o.sum } : null });
   }
   function copySummary() {
     if (!viewSlot()) return;
@@ -347,6 +404,12 @@
   $('kCompare').addEventListener('click', () => $('fileB').click());
   $('kCopy').addEventListener('click', copySummary);
   $('kHistory').addEventListener('click', () => $('historyPanel').scrollIntoView({ block: 'start' }));
+  $('kJson').addEventListener('click', exportJson);
+  $('flame').addEventListener('click', (e) => { const b = flameHit(e); if (!b) return; FL.zoom = b.path.split('/'); $('flameTip').hidden = true; renderFlame(); });
+  $('flame').addEventListener('mousemove', flameTip);
+  $('flame').addEventListener('mouseleave', () => { $('flameTip').hidden = true; });
+  $('flameReset').addEventListener('click', () => { FL.zoom = []; renderFlame(); });
+  $('flameMode').addEventListener('click', (e) => { const b = e.target.closest('[data-mode]'); if (b) { FL.mode = b.dataset.mode; FL.zoom = []; renderFlame(); } });
   $('fileA').addEventListener('change', (e) => { if (e.target.files[0]) loadFile(e.target.files[0], 'A'); e.target.value = ''; });
   $('fileB').addEventListener('change', (e) => { if (e.target.files[0]) loadFile(e.target.files[0], 'B'); e.target.value = ''; });
   ['tAvg', 'tMax'].forEach((id) => $(id).addEventListener('input', () => { store.set('mpr.' + id, $(id).value); renderAll(); renderHistory(); }));
@@ -356,7 +419,7 @@
   });
   $('chart').addEventListener('click', (e) => { const r = e.target.closest('[data-i]'); if (r) selectFrame(Number(r.dataset.i)); });
   $('framebar').addEventListener('click', (e) => { const b = e.target.closest('[data-step]'); if (!b) return; const d = Number(b.dataset.step); selectFrame(d === 0 ? null : S.frame + d); });
-  $('thread').addEventListener('change', (e) => { S.threadName = e.target.value; S.showAll = false; renderScopes(); renderTree(); });
+  $('thread').addEventListener('change', (e) => { S.threadName = e.target.value; S.showAll = false; FL.zoom = []; renderScopes(); renderTree(); renderFlame(); });
   $('search').addEventListener('input', renderScopes);
   $('scopes').addEventListener('click', (e) => { const b = e.target.closest('[data-sort]'); if (b) { S.sort = b.dataset.sort; renderScopes(); } });
   $('more').addEventListener('click', (e) => { if (e.target.id === 'toggleAll') { S.showAll = !S.showAll; renderScopes(); } });
@@ -374,6 +437,7 @@
     if (e.key === 'o') $('fileA').click();
     else if (e.key === 'b') $('fileB').click();
     else if (e.key === 'c') copySummary();
+    else if (e.key === 'j') exportJson();
     else if (e.key === '/') { e.preventDefault(); $('search').focus(); }
     else if (e.key === 'ArrowRight' && viewSlot()) selectFrame(S.frame === null ? 0 : S.frame + 1);
     else if (e.key === 'ArrowLeft' && viewSlot() && S.frame !== null) selectFrame(S.frame - 1);
@@ -387,7 +451,7 @@
     if (files[0]) loadFile(files[0], !S.A || S.A.sample ? 'A' : 'B');
   });
   let rt;
-  window.addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(() => viewSlot() && renderChart(), 150); });
+  window.addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(() => { if (viewSlot()) { renderChart(); renderFlame(); } }, 150); });
 
   // ---------- start: empty screen until the user opens a dump ----------
   renderMan(); renderHistory();

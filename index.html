@@ -147,6 +147,17 @@ tbody tr:hover { background: var(--sel); }
 .tree .leaf { margin-left: 14px; border-left: 1px solid var(--line); padding: 3px 0 3px 8px; }
 .tree .why { margin: 0 0 2px; }
 
+/* export + flamegraph */
+.export { display: inline-flex; align-items: center; gap: 8px; }
+.check { font-size: 0.85rem; color: var(--muted); display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
+.flame-wrap { position: relative; width: 100%; }
+#flame { display: block; width: 100%; cursor: pointer; }
+.flame-tip { position: absolute; z-index: 2; pointer-events: none; max-width: min(380px, 90%); background: var(--panel); color: var(--fg);
+  border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; font-size: 0.82rem; box-shadow: 0 4px 14px rgba(0,0,0,.18); }
+.flame-tip .name { display: block; margin-bottom: 2px; }
+.flame-tip .why { margin-top: 4px; }
+.sw.d-good { background: var(--good); } .sw.d-bad { background: var(--bad); }
+
 /* history + glossary */
 .hist { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
 .hist li { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: baseline; padding: 6px 0; border-bottom: 1px solid var(--line); }
@@ -182,6 +193,10 @@ body { margin: 0; }
       <button class="btn ghost" id="kCompare" type="button">Mở dump để so sánh<kbd>B</kbd></button>
       <button class="btn ghost" id="kCopy" type="button">Chép tóm tắt<kbd>C</kbd></button>
       <button class="btn ghost" id="kHistory" type="button">Dump gần đây</button>
+      <span class="export">
+        <button class="btn ghost" id="kJson" type="button">Tải JSON<kbd>J</kbd></button>
+        <label class="check"><input type="checkbox" id="jsonFrames"> kèm từng frame</label>
+      </span>
       <input type="file" id="fileA" accept=".html,.htm,.gprx,.txt" hidden>
       <input type="file" id="fileB" accept=".html,.htm,.gprx,.txt" hidden>
     </div>
@@ -261,6 +276,24 @@ body { margin: 0; }
       <div class="tree" id="tree"></div>
     </section>
   </div>
+
+  <section class="panel">
+    <header>
+      <h2 id="flameTitle">Flamegraph</h2>
+      <div class="controls">
+        <span class="seg" id="flameMode" role="group" aria-label="Kiểu flamegraph" hidden>
+          <button type="button" data-mode="normal" aria-pressed="true">Bình thường</button><button type="button" data-mode="diff" aria-pressed="false">So sánh B với A</button>
+        </span>
+        <button class="btn ghost" id="flameReset" type="button" hidden>Về toàn bộ</button>
+      </div>
+    </header>
+    <p class="hint" id="flameHint"></p>
+    <div class="flame-wrap" id="flameWrap">
+      <canvas id="flame" role="img" aria-label="Flamegraph của luồng đang chọn"></canvas>
+      <div class="flame-tip" id="flameTip" hidden></div>
+    </div>
+    <div class="legend" id="flameLegend"></div>
+  </section>
   </div>
 
   <section class="panel" id="historyPanel">
@@ -277,6 +310,7 @@ body { margin: 0; }
 </div>
 
 <script src="mp-core.js" charset="utf-8"></script>
+<script src="mp-report.js" charset="utf-8"></script>
 <script src="glossary.js" charset="utf-8"></script>
 <script src="app.js" charset="utf-8"></script>
 </body>
