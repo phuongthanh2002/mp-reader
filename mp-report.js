@@ -1,8 +1,6 @@
-// mp-report.js — numbers, findings, text summary, JSON export and A/B diff built from an MPCore summary.
-// Shared by the web app (window.MPReport) and the CLI (require). No DOM access here.
 (function (root) {
   'use strict';
-  const VERSION = '1.2.1';
+  const VERSION = '1.4.0';
   const CAT_LABEL = ['Render', 'Bóng đổ', 'GUI', 'Script', 'Vật lý', 'Present', 'Studio/Profiler', 'Khác'];
   const CAT_HELP = ['vẽ cảnh 3D', 'bóng đổ', 'giao diện 2D', 'Luau', 'physics', 'đưa frame lên màn hình, chờ driver/GPU', 'chỉ có trong Studio hoặc khi mở MicroProfiler', 'còn lại'];
   const LEVEL_LABEL = { ok: 'Ổn', info: 'Thông tin', warn: 'Lưu ý', err: 'Vượt mục tiêu' };
@@ -10,7 +8,6 @@
   const f1 = (v) => v.toFixed(1);
   const DEFAULT_TARGETS = { avg: 10, max: 12 };
 
-  // t = { avg, max } targets in ms
   function stats(sum, t = DEFAULT_TARGETS) {
     const ms = sum.frameMs.slice().sort((a, b) => a - b), n = ms.length;
     const avg = ms.reduce((a, b) => a + b, 0) / n;
@@ -25,8 +22,6 @@
   }
   const mainRows = (sum) => { const m = new Map(); for (const r of sum.rows) if (r.tid === sum.mainTid) m.set(r.name, r); return m; };
 
-  // Returns [[level, text], ...] with level in ok | info | warn | err.
-  // clickHint: add "click it in the chart" wording; only the web page has a chart to click.
   function findings(sum, meta, t = DEFAULT_TARGETS, { clickHint = false } = {}) {
     const out = [], s = stats(sum, t), m = mainRows(sum);
     const add = (lvl, text) => out.push([lvl, text]);
@@ -38,7 +33,7 @@
       if (s.over) add(s.over > s.n * 0.05 ? 'err' : 'warn', `${s.over}/${s.n} frame vượt trần ${t.max} ms. Chậm nhất là frame ${s.slow + 1} (${f2(sum.frameMs[s.slow])} ms)${clickHint ? ': bấm vào nó trong biểu đồ để xem' : ''}.`);
       else add('ok', `Không frame nào vượt trần ${t.max} ms (chậm nhất ${f2(s.max)} ms).`);
     }
-    // Whichever of Main and GPU is busier is the one holding the frame back.
+
     const share = s.mainWork / s.avg;
     const gpuBound = s.gpu > s.avg * 0.85 && s.gpu >= s.mainWork;
     if (gpuBound) add('warn', `GPU bận ${f2(s.gpu)} ms/frame, gần bằng cả frame và nhiều hơn RBX Main (${f2(s.mainWork)} ms): game đang nghẽn GPU. Giảm việc vẽ (bóng đổ, particle, ViewportFrame, vật trong suốt) sẽ có tác dụng hơn tối ưu CPU.`);
@@ -59,7 +54,7 @@
     if (tex && tex.self > 0.5) add('info', `Đang tải texture (${f2(tex.self)} ms/frame). Thường chỉ cao lúc mới vào map.`);
     const scriptTotal = sum.rows.filter((x) => x.group === 'Script').reduce((a, x) => a + x.self, 0);
     if (scriptTotal > 1.5) {
-      // The same script runs on several worker threads: add its time up per script name.
+
       const byScript = new Map();
       for (const x of sum.rows) if (x.group === 'Script' && x.name.startsWith('Script_')) byScript.set(x.name.slice(7), (byScript.get(x.name.slice(7)) || 0) + x.self);
       const top = [...byScript].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([n, v]) => `${n} ${f2(v)} ms`).join(', ');
@@ -73,7 +68,6 @@
     return out;
   }
 
-  // opts: { name, sum, targets, frame (0-based index or null), meta, other: { name, sum } }
   function summaryText({ name, sum, targets: t = DEFAULT_TARGETS, frame = null, meta, other }) {
     const st = stats(sum, t), m = sum.meta || {};
     const machine = m.Build ? `${m.Build} ${m.Version || ''}, ${m.GpuName || ''}, ${m.DisplaySize || ''}` : `.${sum.format || '?'}, không có thông tin máy`;
@@ -81,14 +75,13 @@
     lines.push(`${st.n} frame | trung bình ${f2(st.avg)} ms | p95 ${f2(st.p95)} | chậm nhất ${f2(st.max)} | ~${Math.round(st.fps)} FPS | mục tiêu < ${t.avg} / ≤ ${t.max} ms`);
     lines.push('RBX Main: ' + st.catAvg.map((v, i) => (v > 0.01 ? `${CAT_LABEL[i]} ${f2(v)}` : '')).filter(Boolean).join(' · ') + ` · Rảnh ${f2(st.idle)} ms`);
     const top = sum.rows.filter((r) => r.tid === sum.mainTid).sort((a, b) => b.self - a.self).slice(0, 8);
-    const dup = new Set(top.map((r) => r.name).filter((n, i, a) => a.indexOf(n) !== i)); // e.g. Id_Opaque in Render and ShadowMap
+    const dup = new Set(top.map((r) => r.name).filter((n, i, a) => a.indexOf(n) !== i));
     lines.push('Top self (RBX Main): ' + top.map((r) => `${r.name}${dup.has(r.name) ? ` (${r.group})` : ''} ${f2(r.self)}`).join(' · '));
     if (other && frame === null) { const os = stats(other.sum, t); lines.push(`So với ${other.name}: trung bình ${f2(os.avg)} → ${f2(st.avg)} ms, chậm nhất ${f2(os.max)} → ${f2(st.max)} ms`); }
     for (const [lvl, txt] of findings(sum, meta || sum.meta, t)) lines.push(`[${LEVEL_LABEL[lvl]}] ${txt}`);
     return lines.join('\n');
   }
 
-  // Plain object for JSON export. withFrames adds per-frame times and Main breakdown.
   function report({ name, sum, targets: t = DEFAULT_TARGETS, withFrames = false }) {
     const st = stats(sum, t);
     const threadName = new Map(sum.threads.map((x) => [x.id, x.name]));
@@ -112,7 +105,6 @@
     return out;
   }
 
-  // Path -> inclusive ms for one thread's call tree, e.g. "Scene/UpdateView/updateRenderQueue".
   function treePaths(sum, threadName) {
     const th = sum.threads.find((x) => x.name === threadName);
     const roots = th && sum.trees && sum.trees[th.id];
@@ -122,8 +114,6 @@
     return map;
   }
 
-  // Lookup of A's inclusive time for a path from B's tree. Falls back to matching with one outer wrapper scope
-  // removed on either side: Studio dumps nest everything under "Perform", client dumps start at "Scene".
   function pathLookup(sum, threadName) {
     const exact = treePaths(sum, threadName);
     const dropFirst = (p) => { const i = p.indexOf('/'); return i < 0 ? null : p.slice(i + 1); };
@@ -137,7 +127,6 @@
     };
   }
 
-  // Scope self-time changes A -> B on one thread, biggest change first.
   function scopeDiff(sumA, sumB, threadName = 'RBX Main') {
     const pick = (sum) => {
       const th = sum.threads.find((x) => x.name === threadName);
@@ -151,7 +140,21 @@
       .sort((x, y) => Math.abs(y.delta) - Math.abs(x.delta));
   }
 
-  const api = { VERSION, CAT_LABEL, CAT_HELP, LEVEL_LABEL, DEFAULT_TARGETS, f1, f2, stats, mainRows, findings, summaryText, report, treePaths, pathLookup, scopeDiff };
+  const CSV_COLS = ['file', 'format', 'build', 'frames', 'avg_ms', 'p50_ms', 'p95_ms', 'max_ms', 'fps', 'over_max', 'main_ms', 'gpu_ms', 'top_issue'];
+
+  function batchRow(name, sum, t = DEFAULT_TARGETS) {
+    const s = stats(sum, t), r2 = (v) => Math.round(v * 100) / 100;
+    const issue = findings(sum, sum.meta, t).slice(sum.frames === 1 ? 1 : 2).find(([l]) => l === 'warn' || l === 'err');
+    return { file: name, format: sum.format, build: (sum.meta || {}).Build || '', frames: s.n, avg_ms: r2(s.avg), p50_ms: r2(s.p50), p95_ms: r2(s.p95),
+      max_ms: r2(s.max), fps: Math.round(s.fps), over_max: s.over, main_ms: r2(s.mainWork), gpu_ms: r2(s.gpu), top_issue: issue ? issue[1] : '' };
+  }
+
+  function toCsv(rows) {
+    const q = (v) => { const s = String(v ?? ''); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+    return [CSV_COLS.join(','), ...rows.map((r) => CSV_COLS.map((c) => q(r[c])).join(','))].join('\n');
+  }
+
+  const api = { VERSION, CAT_LABEL, CAT_HELP, LEVEL_LABEL, DEFAULT_TARGETS, f1, f2, stats, mainRows, findings, summaryText, report, treePaths, pathLookup, scopeDiff, CSV_COLS, batchRow, toCsv };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.MPReport = api;
 })(typeof window !== 'undefined' ? window : globalThis);

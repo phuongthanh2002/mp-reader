@@ -1,18 +1,15 @@
-// mp-core.js — decodes a Roblox MicroProfiler dump (.x.html, LibMP/GPRX format) and summarizes it.
-// Runs in the browser (window.MPCore) and in Node (module.exports) so it can be tested on real dumps.
 (function (root) {
   'use strict';
   const TWO32 = 4294967296;
   const TWO48 = 281474976710656;
 
-  // ---------- LZ4 frame ----------
   function lz4Frame(src, sizeHint) {
     if (src[0] !== 0x04 || src[1] !== 0x22 || src[2] !== 0x4d || src[3] !== 0x18) throw new Error('not an LZ4 frame');
     const flg = src[4];
     let i = 6;
     if (flg & 8) i += 8;
     if (flg & 1) i += 4;
-    i += 1; // header checksum
+    i += 1;
     let out = new Uint8Array(Math.max(sizeHint || 0, 1024));
     let o = 0;
     const ensure = (n) => {
@@ -51,7 +48,7 @@
           ml += 4;
           ensure(ml);
           let from = o - off;
-          for (let k = 0; k < ml; k++) out[o++] = out[from++]; // byte-wise: matches may overlap
+          for (let k = 0; k < ml; k++) out[o++] = out[from++];
         }
       }
       i += size;
@@ -73,11 +70,10 @@
     return new Uint8Array(Buffer.from(s, 'base64'));
   }
 
-  function hexLE32(h) { // 8 hex chars, little-endian
+  function hexLE32(h) {
     return parseInt(h.slice(6, 8) + h.slice(4, 6) + h.slice(2, 4) + h.slice(0, 2), 16);
   }
 
-  // ---------- binary readers ----------
   function reader(bytes) {
     const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
     return {
@@ -87,13 +83,12 @@
       u32: (p) => dv.getUint32(p, true),
       i32: (p) => dv.getInt32(p, true),
       f32: (p) => dv.getFloat32(p, true),
-      u48: (p) => (dv.getUint32(p + 4, true) & 0xffff) * TWO32 + dv.getUint32(p, true), // low 48 bits of a u64
+      u48: (p) => (dv.getUint32(p + 4, true) & 0xffff) * TWO32 + dv.getUint32(p, true),
     };
   }
   const td = typeof TextDecoder !== 'undefined' ? new TextDecoder('utf-8') : null;
   const utf8 = (bytes) => (td ? td.decode(bytes) : Buffer.from(bytes).toString('utf8'));
 
-  // Size-prefixed flatbuffers laid back to back, 8-byte aligned, zero padding between groups.
   function records(r, lo = 0, hi = r.len) {
     const out = [];
     let i = lo;
@@ -121,23 +116,24 @@
   function str(r, p) { const q = p + r.u32(p); const n = r.u32(q); return utf8(r.bytes.subarray(q + 4, q + 4 + n)); }
   function vec(r, p) { const q = p + r.u32(p); return [q + 4, r.u32(q)]; }
 
-  // ---------- container (LibMP blocks) ----------
-  // Each block starts with a 32-byte header: u64 meta0, u64 meta1, u16 type, u8 typeMeta, u8 encoding,
-  // u32 id, u32 size, u32 payloadSize. .x.html writes the header as hex text and the payload as base64 LZ4;
-  // .gprx writes both in binary, back to back, each payload padded to 8 bytes.
   const BLOCK_DATA = 1050, BLOCK_TERMINATOR = 1031;
   const ENC_RAW = 0, ENC_LZ4 = 2;
   const hexLE16 = (h) => parseInt(h.slice(2, 4) + h.slice(0, 2), 16);
 
   function blocksFromText(text) {
-    const re = /BCJNG[A-Za-z0-9+/=]*/g; // base64 of the LZ4 frame magic 04 22 4D 18
+    const re = /BCJNG[A-Za-z0-9+/=]*/g;
     const blocks = [];
     let m;
     while ((m = re.exec(text))) {
+      let b64 = m[0];
+      const eq = b64.indexOf('=');
+      if (eq >= 0) b64 = b64.slice(0, eq) + b64.slice(eq).match(/^=+/)[0];
+      else { const k = b64.slice(5).search(/[0-9A-F]{64}BCJNG/); if (k >= 0) b64 = b64.slice(0, k + 5); }
+      re.lastIndex = m.index + b64.length;
       const hdr = text.slice(m.index - 64, m.index);
       blocks.push({
         type: hexLE16(hdr.slice(32, 36)), typeMeta: parseInt(hdr.slice(36, 38), 16), id: hexLE32(hdr.slice(40, 48)),
-        data: lz4Frame(base64ToBytes(m[0]), hexLE32(hdr.slice(48, 56))),
+        data: lz4Frame(base64ToBytes(b64), hexLE32(hdr.slice(48, 56))),
       });
     }
     return blocks;
@@ -161,10 +157,9 @@
     return blocks;
   }
 
-  const isGprx = (b) => b.length >= 8 && b[0] === 0 && b[1] === 0 && b[2] === 0 && b[3] === 0 && b[4] === 0x41 && b[5] === 0x30 && b[6] === 0x42 && b[7] === 0x46; // "....A0BF"
+  const isGprx = (b) => b.length >= 8 && b[0] === 0 && b[1] === 0 && b[2] === 0 && b[3] === 0 && b[4] === 0x41 && b[5] === 0x30 && b[6] === 0x42 && b[7] === 0x46;
   const latin1 = (b) => (typeof TextDecoder !== 'undefined' ? new TextDecoder('latin1').decode(b) : Buffer.from(b).toString('latin1'));
 
-  // input: file text (string) or file bytes (Uint8Array/ArrayBuffer). Returns { format, blocks }.
   function readContainer(input) {
     const bytes = typeof input === 'string' ? null : input instanceof Uint8Array ? input : new Uint8Array(input);
     if (bytes && isGprx(bytes)) return { format: 'gprx', blocks: blocksFromBinary(bytes) };
@@ -178,18 +173,21 @@
   function parseDump(input) {
     const { format, blocks } = readContainer(input);
     const byId = new Map(blocks.map((b) => [b.id, b.data]));
-    // Non-empty data blocks, in file order: general info, descriptors, thread logs, frames.
+
     const data = blocks.filter((b) => b.type === BLOCK_DATA && b.typeMeta === 0 && b.data.length > 0);
     if (data.length < 4) throw new Error('File thiếu dữ liệu MicroProfiler (cần đủ thông tin chung, bảng mô tả, log và frame).');
     const metaBytes = data[0].data;
     const metaR = reader(metaBytes);
-    const tickCpu = metaR.f32(0x18), tickGpu = metaR.f32(0x1c);
+    const isTick = (v) => v > 1e-9 && v < 1e-3;
+    let tk = 0x18;
+    if (!(isTick(metaR.f32(tk)) && isTick(metaR.f32(tk + 4)))) for (tk = 0; tk + 8 <= Math.min(metaR.len, 256); tk += 4) if (isTick(metaR.f32(tk)) && isTick(metaR.f32(tk + 4))) break;
+    if (tk + 8 > metaR.len) throw new Error('Không tìm thấy hệ số thời gian trong dump.');
+    const tickCpu = metaR.f32(tk), tickGpu = metaR.f32(tk + 4);
     let meta = {};
     const s = utf8(metaBytes);
     const a = s.indexOf('{'), b = s.lastIndexOf('}');
-    if (a >= 0 && b > a) { try { meta = JSON.parse(s.slice(a, b + 1)); } catch (e) { /* keep empty */ } }
+    if (a >= 0 && b > a) { try { meta = JSON.parse(s.slice(a, b + 1)); } catch (e) {} }
 
-    // Descriptor block: groups, timers, counters, threads; each table starts where the id drops.
     const d = reader(data[1].data);
     const sections = [[]];
     let prev = 0;
@@ -221,8 +219,6 @@
     return { format, meta, tickCpu, tickGpu, timers, threads, frames, byId };
   }
 
-  // ---------- analysis ----------
-  // Where Main-thread time goes, per frame. A scope inherits shadow/present/studio from its parent subtree.
   const CATS = ['render', 'shadow', 'gui', 'script', 'physics', 'present', 'studio', 'other'];
   const STUDIO_NAMES = new Set(['StandardAdorns', 'Pass3dAdorn', 'RenderWorkspaceAdorns', 'FrameCheck', 'ProfilerAdorn', 'Profiler']);
   const GUI_NAMES = new Set(['Prepare2dWindow', 'fillGuiVertices', 'TextRender::render', 'UITextureRenderer::compositeUITextures', 'Process GuiEffect']);
@@ -238,7 +234,6 @@
   }
   const INHERIT = new Set([1, 5, 6]);
 
-  // Summary (per-frame averages, ms) over frames [from, to] (inclusive, 0-based). Serializable.
   function summarize(dump, opts = {}) {
     const minRow = opts.minRowMs ?? 0.002, minNode = opts.minNodeMs ?? 0.01, maxDepth = opts.maxDepth ?? 14;
     const { timers, threads, byId, tickCpu, tickGpu } = dump;
@@ -251,11 +246,11 @@
     let mainTid = null;
     for (const [id, t] of threads) if (t.name === 'RBX Main') mainTid = id;
 
-    const flat = new Map(); // tid*8192+tim -> [incl, excl, calls]
+    const flat = new Map();
     const busy = new Map(), sleep = new Map();
-    const nodes = []; // {tim, incl, excl, calls, kids:[]}
+    const nodes = [];
     const nodeIdx = new Map();
-    const rootKids = new Map(); // tid -> [node indexes]
+    const rootKids = new Map();
     let unmatched = 0;
     function nodeFor(tid, parent, tim) {
       const key = parent < 0 ? -(tid * 8192 + tim) - 1 : parent * 8192 + tim;
@@ -279,13 +274,13 @@
         if (!dv) continue;
         const isMain = lg.tid === mainTid;
         const k = (threads.get(lg.tid) || {}).gpu ? tickGpu : tickCpu;
-        const stack = []; // {tim, tick, child, node, cat}
+        const stack = [];
         const off = lg.index * 8;
         let e = 0;
         while (e < lg.cnt) {
           const lo = dv.getUint32(off + 8 * e, true), hi = dv.getUint32(off + 8 * e + 4, true);
           const typ = hi >>> 29, tim = (hi >>> 16) & 0x1fff;
-          if (typ === 6) { // event: header + 2 words per size step + optional label word
+          if (typ === 6) {
             e += 1 + 2 * Math.min((hi >>> 26) & 3, 2) + ((hi >>> 28) & 1);
             continue;
           }
@@ -299,7 +294,7 @@
               else {
                 const t = tInfo(tim);
                 c = catOf(t.name, t.group);
-                // Studio's Qt event scopes wrap real render work, so they do not pass their category down.
+
                 inh = INHERIT.has(c) && t.group !== 'Qt' && t.group !== 'QtUIThread';
               }
             }

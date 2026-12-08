@@ -1,10 +1,8 @@
-// glossary.js — plain-Vietnamese explanations for MicroProfiler scope (timer) names.
-// "certain: false" marks explanations inferred from profiling this game, not from Roblox docs.
 (function (root) {
   'use strict';
   const S = (text, certain = true) => ({ text, certain });
   const SCOPES = {
-    // --- one frame of rendering on RBX Main ---
+
     'Perform': S('Toàn bộ công việc render một frame trên luồng Main (gồm cả các mục con bên dưới).'),
     'Scene': S('Dựng cảnh 3D: chuẩn bị ánh sáng, bóng và danh sách vật cần vẽ.'),
     'UpdateView': S('Cập nhật góc nhìn của camera và mọi thứ phụ thuộc vào nó.'),
@@ -39,7 +37,6 @@
     'queryOcclusion': S('Kiểm tra vật có bị vật khác che khuất không.'),
     'CullJob': S('Việc loại bỏ vật không nhìn thấy, chạy song song trên luồng Worker.'),
 
-    // --- shadows & lighting ---
     'SceneUpdater::computeLightingPerform': S('Cập nhật ánh sáng cho frame này, gồm toàn bộ hệ thống bóng.'),
     'SceneUpdater::computeLightingPrepare': S('Chuẩn bị dữ liệu ánh sáng.'),
     'ShadowMapSystem::updatePerform': S('Toàn bộ hệ thống bóng đổ trong frame.'),
@@ -62,7 +59,6 @@
     'allocateAndBuildViewports': S('Cấp chỗ trong atlas shadow map cho các bóng cần vẽ.'),
     'LightGridCPU::updatePerform': S('Cập nhật lưới ánh sáng (đèn ảnh hưởng ô nào trong không gian).'),
 
-    // --- GUI ---
     'Prepare2dWindow': S('Chuẩn bị toàn bộ GUI 2D (ScreenGui, BillboardGui, SurfaceGui) để vẽ.'),
     'fillGuiVertices': S('Tạo hình học cho các phần tử GUI.'),
     'TextRender::render': S('Vẽ chữ của TextLabel/TextButton. Số lần/frame ≈ số khối chữ đang hiển thị.'),
@@ -70,7 +66,6 @@
     'updateGenericTweens': S('Chạy các Tween đang hoạt động.'),
     'UITextureRenderer::compositeUITextures': S('Ghép texture của GUI.'),
 
-    // --- MicroProfiler itself ---
     'FrameCheck': S('MicroProfiler tự kiểm tra mỗi frame. Chỉ tốn khi đang mở MicroProfiler (Ctrl+F6).'),
     'ProfilerAdorn': S('Vẽ giao diện MicroProfiler trên màn hình. Chỉ tốn khi đang mở MicroProfiler.'),
     'Detailed View': S('Chế độ xem chi tiết của MicroProfiler. Chỉ tốn khi đang mở.'),
@@ -79,7 +74,6 @@
     'ThreadLoop': S('Luồng nền của MicroProfiler thu thập dữ liệu.'),
     'Accumulate': S('MicroProfiler cộng dồn số liệu.'),
 
-    // --- runtime / scheduler ---
     'Sleep': S('Luồng đang ngủ, không có việc. Không phải chi phí thật.'),
     'Thread (FG)': S('Một tác vụ đang chạy trên luồng Worker (ưu tiên cao).'),
     'Thread (BG)': S('Một tác vụ nền đang chạy trên luồng Worker.'),

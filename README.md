@@ -17,10 +17,11 @@ Không cần cài đặt gì. File dump được đọc trên máy bạn, không
 - **Flamegraph:** cây lời gọi vẽ thành các thanh, bề rộng tỉ lệ với thời gian. Bấm để phóng to một nhánh, rê chuột để xem chi tiết và giải thích.
 - **Flamegraph so sánh:** khi mở 2 dump, tô màu từng nhánh của B theo mức thay đổi so với A (xanh nhanh hơn, đỏ chậm hơn).
 - **Xuất JSON:** tải bản tóm tắt (số liệu, luồng, scope, cây lời gọi, phát hiện), có thể kèm số liệu từng frame.
+- **Nhiều dump:** mở hoặc kéo thả từ 3 file trở lên, ra bảng tổng hợp sắp xếp được, tải về CSV.
 - **Lịch sử:** nhớ 8 dump gần nhất trong trình duyệt để so sánh nhanh.
 - **Chép tóm tắt:** một đoạn chữ ngắn với các số chính, để dán vào ghi chú hoặc gửi người khác.
 
-Phím tắt: `O` mở dump · `B` mở dump để so sánh · `C` chép tóm tắt · `J` tải JSON · `/` tìm scope · `←` `→` chuyển frame · `Esc` bỏ chọn frame.
+Phím tắt: `O` mở dump · `B` mở dump để so sánh · `C` chép tóm tắt · `J` tải JSON · `M` mở nhiều dump · `/` tìm scope · `←` `→` chuyển frame · `Esc` bỏ chọn frame.
 
 ## Dùng bằng dòng lệnh (CLI)
 
@@ -30,6 +31,7 @@ Cần [Node.js](https://nodejs.org/) 18 trở lên. Tải repo về (hoặc `git
 node cli.js summary <dump>              In bản tóm tắt (giống nút "Chép tóm tắt")
 node cli.js json <dump> [--frames]      Xuất JSON (giống nút "Tải JSON")
 node cli.js diff <dump A> <dump B>      So sánh hai dump: B so với A
+node cli.js batch <thư mục|dump...>     Bảng tổng hợp nhiều dump, thêm --csv để ra CSV
 ```
 
 Tùy chọn: `--out <file>` ghi ra file, `--target-avg <ms>` và `--target-max <ms>` đổi mục tiêu, `--thread <tên>` và `--top <n>` cho lệnh `diff`. Chạy `node cli.js --help` để xem đủ.
@@ -39,6 +41,7 @@ Ví dụ:
 ```
 node cli.js diff microprofile-truoc.x.html microprofile-sau.x.html --top 10
 node cli.js json microprofile-20261125-173751.gprx --frames --out ket-qua.json
+node cli.js batch "$env:LOCALAPPDATA\Roblox\logs" --csv --out tong-hop.csv
 ```
 
 Trên Windows, nếu chữ tiếng Việt trong terminal bị lỗi font, dùng Windows Terminal hoặc chạy `chcp 65001` trước.
@@ -60,7 +63,7 @@ Nên đo trên **Roblox Client** thay vì Studio: Studio tự cộng thêm kho�
 | `mp-core.js` | Bộ giải mã dump định dạng LibMP (`.x.html`: header hex, payload LZ4 + Base64; `.gprx`: header và payload nhị phân; bảng FlatBuffers) và phép tính thời gian |
 | `mp-report.js` | Số liệu tổng hợp, phát hiện tự động, bản tóm tắt, JSON và phép so sánh; dùng chung cho web và CLI |
 | `glossary.js` | Giải thích tiếng Việt cho các scope |
-| `cli.js` | Dòng lệnh: `summary`, `json`, `diff` |
+| `cli.js` | Dòng lệnh: `summary`, `json`, `diff`, `batch` |
 
 Không dùng thư viện ngoài hay bước build nào. Mở `index.html` qua một web server bất kỳ là chạy (ví dụ `python -m http.server`).
 

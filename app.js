@@ -1,4 +1,3 @@
-// app.js — UI for MicroProfiler Reader. Needs MPCore (mp-core.js), MPReport (mp-report.js) and MPGlossary (glossary.js).
 (() => {
   'use strict';
   const $ = (id) => document.getElementById(id);
@@ -10,7 +9,6 @@
     set(k, v) { try { localStorage.setItem(k, v); return true; } catch (e) { return false; } },
   };
 
-  // slot: { name, sample, dump (parsed, or null when restored from history), sum, fsum }
   const S = { A: null, B: null, view: 'A', frame: null, threadName: 'RBX Main', sort: 'self', showAll: false };
   $('tAvg').value = store.get('mpr.tAvg', '10');
   $('tMax').value = store.get('mpr.tMax', '12');
@@ -36,7 +34,6 @@
     return g ? `<div class="why${g.certain ? '' : ' guess'}">${esc(g.text)}</div>` : '';
   }
 
-  // ---------- render ----------
   function renderStatus() {
     const chips = [];
     for (const k of ['A', 'B']) {
@@ -76,7 +73,7 @@
     ];
     const txt = (key, v) => (key === 'over' ? String(v) : key === 'fps' ? String(Math.round(v)) : f2(v));
     $('stats').innerHTML = tiles.map(([label, key, unit, cls, lower]) => {
-      // deltas always read "after − before" so green means the later dump is faster
+
       const cmp = O ? `<div class="cmp">${isB ? 'A' : 'B'}: ${txt(key, O[key])}${unit ? ' ' + unit : ''} · ${isB ? deltaHtml(V[key], O[key], '', lower !== false) : deltaHtml(O[key], V[key], '', lower !== false)}</div>` : '';
       return `<div class="kpi ${cls ? cls(V[key]) : 'plain'}"><div class="label">${label}</div><div class="value">${txt(key, V[key])} <small>${unit}</small></div>${cmp}</div>`;
     }).join('');
@@ -143,7 +140,7 @@
     const list = sum.threads.filter((x) => sum.rows.some((r) => r.tid === x.id));
     const options = list.map((x) => `<option value="${esc(x.name)}">${esc(x.name)}${x.gpu ? ' (GPU)' : ''}</option>`).join('');
     if (!list.some((x) => x.name === S.threadName)) S.threadName = (list.find((x) => x.name === 'RBX Main') || list[0] || {}).name;
-    // the scope table and the flamegraph each have a picker; both show the same thread
+
     for (const id of ['thread', 'flameThread']) { $(id).innerHTML = options; $(id).value = S.threadName; }
   }
   function pickThread(name) {
@@ -190,15 +187,12 @@
     $('tree').innerHTML = roots.map((r) => node(r, 0)).join('');
   }
 
-  // ---------- flamegraph ----------
-  // Bars are drawn on a canvas: width ∝ inclusive time, children under their parent. Click zooms, hover explains.
   const FL = { mode: 'normal', zoom: [], hits: [], ctx: null };
   const ROW_H = 20;
   const GROUP_CAT = { Render: 0, GPU: 0, FroxelGrid: 0, Shadows: 1, ShadowMap: 1, UI: 2, Script: 3, LuaBridge: 3, Physics: 4, MicroProfiler: 6, Qt: 6, QtUIThread: 6 };
   const catOfNode = (n) => (n.name === 'Present' ? 5 : GROUP_CAT[n.group] ?? 7);
   const cssVar = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 
-  // What to draw: the viewed dump's tree, or in diff mode B's tree compared against A's.
   function flameSource() {
     const canDiff = S.A && S.B && S.frame === null && S.A.sum.trees && S.B.sum.trees;
     if (!canDiff) FL.mode = 'normal';
@@ -215,7 +209,7 @@
   function renderFlame() {
     const src = flameSource(), canvas = $('flame');
     $('flameTitle').textContent = `Flamegraph · ${src.label}`;
-    // follow the zoom path down; drop it if the node no longer exists (other thread, frame or dump)
+
     const chain = [];
     let level = src.roots;
     for (const name of FL.zoom) { const n = level.find((x) => x.name === name); if (!n) { chain.length = 0; FL.zoom = []; break; } chain.push(n); level = n.kids; }
@@ -305,21 +299,71 @@
     tip.style.top = `${e.clientY - wrap.top + 14}px`;
   }
 
-  // ---------- JSON export ----------
+  function download(name, text, type) {
+    const url = URL.createObjectURL(new Blob([text], { type }));
+    const a = document.createElement('a');
+    a.href = url; a.download = name;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    say(`Đã tạo file ${name}.`);
+  }
+
   function exportJson() {
     const sl = viewSlot();
     if (!sl) return;
     const data = R.report({ name: sl.name, sum: cur(), targets: targets(), withFrames: $('jsonFrames').checked });
-    const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${sl.name.replace(/(\.x)?\.(html?|gprx|txt)$/i, '')}${S.frame !== null ? `-frame${S.frame + 1}` : ''}.mp-reader.json`;
-    document.body.appendChild(a); a.click(); a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-    say(`Đã tạo file ${a.download}.`);
+    download(`${sl.name.replace(/(\.x)?\.(html?|gprx|txt)$/i, '')}${S.frame !== null ? `-frame${S.frame + 1}` : ''}.mp-reader.json`, JSON.stringify(data, null, 2), 'application/json');
   }
 
-  // ---------- history ----------
+  const BT = { items: [], sort: 'file', desc: false };
+
+  async function loadMany(files) {
+    BT.items = [];
+    $('empty').hidden = true; $('batchPanel').hidden = false;
+    for (let i = 0; i < files.length; i++) {
+      const f = files[i];
+      say(`Đang đọc ${i + 1}/${files.length}: ${f.name}…`);
+      try { BT.items.push({ file: f, sum: MPCore.summarize(MPCore.parseDump(new Uint8Array(await f.arrayBuffer()))) }); }
+      catch (e) { BT.items.push({ file: f, error: e && e.message ? e.message : 'Không đọc được.' }); }
+      renderBatch();
+      await new Promise((r) => setTimeout(r, 0));
+    }
+    say(`Đã đọc ${files.length} dump.`);
+    $('batchPanel').scrollIntoView({ block: 'start' });
+  }
+
+  function batchRows() {
+    const t = targets();
+    const rows = BT.items.map((it, i) => (it.error ? { i, file: it.file.name, error: it.error } : { i, ...R.batchRow(it.file.name, it.sum, t) }));
+    const k = BT.sort;
+    rows.sort((a, b) => {
+      const x = a[k] ?? '', y = b[k] ?? '';
+      const c = typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y));
+      return BT.desc ? -c : c;
+    });
+    return rows;
+  }
+
+  function renderBatch() {
+    const t = targets(), rows = batchRows();
+    const ok = rows.filter((r) => !r.error).length;
+    $('batchTitle').textContent = `Nhiều dump · ${ok}/${BT.items.length} đọc được`;
+    const cols = [['file', 'Dump'], ['build', 'Bản'], ['frames', 'Frame'], ['avg_ms', 'TB ms'], ['p95_ms', 'p95'], ['max_ms', 'Chậm nhất'], ['fps', 'FPS'], ['over_max', 'Vượt trần'], ['main_ms', 'Main'], ['gpu_ms', 'GPU']];
+    const head = cols.map(([k, l]) => `<th${k === 'file' || k === 'build' ? '' : ' class="r"'}><button type="button" data-bsort="${k}" aria-sort="${BT.sort === k ? (BT.desc ? 'descending' : 'ascending') : 'none'}">${l}</button></th>`).join('');
+    $('batchTable').innerHTML = `<thead><tr>${head}<th>Vấn đề chính</th><th></th></tr></thead><tbody>` + rows.map((r) => r.error
+      ? `<tr><td class="name">${esc(r.file)}</td><td colspan="10" class="muted">${esc(r.error)}</td><td></td></tr>`
+      : `<tr><td class="name">${esc(r.file)}</td><td>${esc(r.build || '.' + r.format)}</td><td class="r num">${r.frames}</td>` +
+        `<td class="r num ${r.avg_ms < t.avg ? 'd-good' : 'd-bad'}">${f2(r.avg_ms)}</td><td class="r num">${f2(r.p95_ms)}</td>` +
+        `<td class="r num ${r.max_ms <= t.max ? '' : 'd-bad'}">${f2(r.max_ms)}</td><td class="r num">${r.fps}</td><td class="r num">${r.over_max}</td>` +
+        `<td class="r num">${f2(r.main_ms)}</td><td class="r num">${f2(r.gpu_ms)}</td><td class="why">${esc(r.top_issue)}</td>` +
+        `<td class="r"><button type="button" class="linkbtn" data-bopen="${r.i}" data-to="A">A</button> <button type="button" class="linkbtn" data-bopen="${r.i}" data-to="B">B</button></td></tr>`).join('') + '</tbody>';
+  }
+
+  function exportCsv() {
+    const rows = batchRows().filter((r) => !r.error);
+    if (rows.length) download('mp-reader-batch.csv', '﻿' + R.toCsv(rows), 'text/csv');
+  }
+
   const HKEY = 'mpr.history.v1';
   const readHist = () => { try { return JSON.parse(store.get(HKEY, '[]')) || []; } catch (e) { return []; } };
   function remember(slot) {
@@ -332,7 +376,7 @@
     let list = readHist().filter((h) => h.name !== slot.name);
     list.unshift(item);
     list = list.slice(0, 8);
-    while (list.length && !store.set(HKEY, JSON.stringify(list))) list.pop(); // drop oldest until it fits
+    while (list.length && !store.set(HKEY, JSON.stringify(list))) list.pop();
     renderHistory();
   }
   function renderHistory() {
@@ -354,14 +398,13 @@
     renderStatus(); renderFindings(); renderStats(); renderBudget(); renderChart(); renderThreads(); threadOptions(); renderScopes(); renderTree(); renderFlame();
   }
 
-  // ---------- actions ----------
   function say(text, err) { const m = $('msg'); m.textContent = text; m.className = 'status' + (err ? ' err' : ''); }
 
   function setSlot(k, slot) {
     S[k] = slot;
     S.view = k; S.frame = null; S.showAll = false;
     $('empty').hidden = true;
-    $('data').hidden = false; // show panels before rendering so the chart can measure its width
+    $('data').hidden = false;
     renderAll();
   }
   function loadFile(file, k) {
@@ -371,7 +414,7 @@
     reader.onload = () => setTimeout(() => {
       try {
         const t0 = performance.now();
-        const dump = MPCore.parseDump(new Uint8Array(reader.result)); // bytes: .gprx is binary, .x.html is text
+        const dump = MPCore.parseDump(new Uint8Array(reader.result));
         const slot = { name: file.name, sample: false, dump, sum: MPCore.summarize(dump), fsum: null };
         if (k === 'B' && !S.A) k = 'A';
         setSlot(k, slot);
@@ -404,13 +447,22 @@
     catch (e) { fallback(); }
   }
 
-  // ---------- events ----------
   $('kOpen').addEventListener('click', () => $('fileA').click());
   $('kOpenEmpty').addEventListener('click', () => $('fileA').click());
   $('kCompare').addEventListener('click', () => $('fileB').click());
   $('kCopy').addEventListener('click', copySummary);
   $('kHistory').addEventListener('click', () => $('historyPanel').scrollIntoView({ block: 'start' }));
   $('kJson').addEventListener('click', exportJson);
+  $('kMany').addEventListener('click', () => $('fileMany').click());
+  $('fileMany').addEventListener('change', (e) => { const fs = [...e.target.files]; e.target.value = ''; if (fs.length) loadMany(fs); });
+  $('kCsv').addEventListener('click', exportCsv);
+  $('kBatchClose').addEventListener('click', () => { $('batchPanel').hidden = true; BT.items = []; if (!viewSlot()) $('empty').hidden = false; });
+  $('batchTable').addEventListener('click', (e) => {
+    const s = e.target.closest('[data-bsort]');
+    if (s) { BT.desc = BT.sort === s.dataset.bsort ? !BT.desc : s.dataset.bsort !== 'file'; BT.sort = s.dataset.bsort; renderBatch(); return; }
+    const o = e.target.closest('[data-bopen]');
+    if (o) { loadFile(BT.items[Number(o.dataset.bopen)].file, o.dataset.to); $('status').scrollIntoView({ block: 'start' }); }
+  });
   $('flame').addEventListener('click', (e) => { const b = flameHit(e); if (!b) return; FL.zoom = b.path.split('/'); $('flameTip').hidden = true; renderFlame(); });
   $('flame').addEventListener('mousemove', flameTip);
   $('flame').addEventListener('mouseleave', () => { $('flameTip').hidden = true; });
@@ -418,7 +470,7 @@
   $('flameMode').addEventListener('click', (e) => { const b = e.target.closest('[data-mode]'); if (b) { FL.mode = b.dataset.mode; FL.zoom = []; renderFlame(); } });
   $('fileA').addEventListener('change', (e) => { if (e.target.files[0]) loadFile(e.target.files[0], 'A'); e.target.value = ''; });
   $('fileB').addEventListener('change', (e) => { if (e.target.files[0]) loadFile(e.target.files[0], 'B'); e.target.value = ''; });
-  ['tAvg', 'tMax'].forEach((id) => $(id).addEventListener('input', () => { store.set('mpr.' + id, $(id).value); renderAll(); renderHistory(); }));
+  ['tAvg', 'tMax'].forEach((id) => $(id).addEventListener('input', () => { store.set('mpr.' + id, $(id).value); renderAll(); renderHistory(); if (BT.items.length) renderBatch(); }));
   $('status').addEventListener('click', (e) => {
     const v = e.target.closest('[data-view]'); if (v) { S.view = v.dataset.view; S.frame = null; renderAll(); return; }
     if (e.target.closest('[data-open]')) $('fileB').click();
@@ -445,6 +497,7 @@
     else if (e.key === 'b') $('fileB').click();
     else if (e.key === 'c') copySummary();
     else if (e.key === 'j') exportJson();
+    else if (e.key === 'm') $('fileMany').click();
     else if (e.key === '/') { e.preventDefault(); $('search').focus(); }
     else if (e.key === 'ArrowRight' && viewSlot()) selectFrame(S.frame === null ? 0 : S.frame + 1);
     else if (e.key === 'ArrowLeft' && viewSlot() && S.frame !== null) selectFrame(S.frame - 1);
@@ -454,12 +507,12 @@
   document.addEventListener('drop', (e) => {
     e.preventDefault(); document.body.classList.remove('dragging');
     const files = [...e.dataTransfer.files];
-    if (files.length >= 2) { loadFile(files[0], 'A'); setTimeout(() => loadFile(files[1], 'B'), 50); return; }
+    if (files.length >= 3) { loadMany(files); return; }
+    if (files.length === 2) { loadFile(files[0], 'A'); setTimeout(() => loadFile(files[1], 'B'), 50); return; }
     if (files[0]) loadFile(files[0], !S.A || S.A.sample ? 'A' : 'B');
   });
   let rt;
   window.addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(() => { if (viewSlot()) { renderChart(); renderFlame(); } }, 150); });
 
-  // ---------- start: empty screen until the user opens a dump ----------
   renderMan(); renderHistory();
 })();
